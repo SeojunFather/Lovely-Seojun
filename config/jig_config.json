@@ -1,0 +1,15 @@
+{
+  "_comment": "단위 mm. 지우거나 빠진 항목은 기본값(jig_designer/config.py)을 씁니다.",
+  "plate_margin": 40,
+  "plate_thickness": 20,
+  "plate_material": "A5052",
+  "rest_pad_diameter": 16,
+  "rest_pad_height": 20,
+  "locator_width": 15,
+  "locator_length": 20,
+  "locator_engage": 10,
+  "inset_ratio": 0.15,
+  "clamp_mode": "top",
+  "clamp_spec": "토글 클램프 (규격 미정)",
+  "layer": 50
+}
