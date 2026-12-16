@@ -1,16 +1,36 @@
 {
-  "_comment": "단위 mm. preset: measure / laser / tape / sub_assembly / soldering / heat_staking / gono. clearance, material 을 null 로 두면 preset 값을 씁니다.",
+  "_comment": "단위 mm. preset: measure / laser / tape / sub_assembly / soldering / heat_staking / gono. null 이면 preset 또는 자동 계산 값을 씁니다.",
   "preset": "tape",
+  "pocket_mode": "guide",
+  "_pocket_mode": "guide = 평판+가이드 블록(최소 가공) / rect = 2.5D 사각 포켓 / exact = 제품 형상 빼기(비권장)",
   "clearance": null,
   "material": null,
+  "load": null,
+  "_load": "light / medium / heavy (heavy 면 볼트 한 단계 상향: Press, 벤딩 등)",
+  "base_material": "steel",
+
+  "plate_thickness": 12,
+  "guide_height": 5,
+  "guide_length": 15,
+  "guide_width": 10,
+  "guide_inset_ratio": 0.2,
+  "guide_screw": "M3",
+  "guide_material": "POM (백색)",
+
   "pocket_depth": 5,
   "depth_ratio": 0.5,
   "floor_thickness": 8,
-  "margin": 25,
   "finger_notch_diameter": 20,
-  "corner_relief_diameter": 4,
-  "mount_hole_diameter": 6.6,
-  "mount_cbore_diameter": 11,
-  "mount_cbore_depth": 6.5,
-  "mount_hole_inset": 10
+  "corner_relief": "dogbone",
+
+  "tool_diameter": 6,
+  "min_tool_diameter": 3,
+  "max_ld_ratio": 3,
+  "min_wall": null,
+
+  "margin": null,
+  "bolt": null,
+  "_bolt": "null 이면 플레이트 크기·두께·하중으로 자동 선정. 직접 지정 예: \"M5\"",
+  "max_bolt_pitch": 150,
+  "dowel": true
 }

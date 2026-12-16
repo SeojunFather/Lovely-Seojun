@@ -11,6 +11,8 @@ COLORS = {
     "notch": "#ffffff",
     "relief": "#ffffff",
     "hole": "#ffffff",
+    "dowel": "#ffffff",
+    "guide": "#43a047",
 }
 
 
@@ -48,12 +50,12 @@ def layout_to_svg(layout, scale=2.0, pad=20.0):
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="{:.0f}" height="{:.0f}" '
              'font-family="sans-serif" font-size="11">'.format(w, h + 30)]
     order = ["plate", "pocket", "notch", "relief", "hole",
-             "locator", "clamp", "rest_pad"]
+             "guide", "locator", "clamp", "rest_pad"]
     for e in layout.by_role("plate"):
         parts.append(rect(e.bounds(), COLORS["plate"]))
     for e in layout.by_role("pocket"):
         parts.append(rect(e.bounds(), COLORS["pocket"]))
-    for role in ("notch", "relief", "hole"):
+    for role in ("notch", "relief", "hole", "dowel"):
         for e in layout.by_role(role):
             parts.append(circle(e, COLORS[role], 1.0, ""))
     parts.append(rect(layout.bbox, COLORS["product"], 0.85, "#37474f"))
@@ -65,7 +67,10 @@ def layout_to_svg(layout, scale=2.0, pad=20.0):
                 parts.append(circle(e, COLORS[role], 0.8, dash))
             else:
                 parts.append(rect(b, COLORS[role], 0.9))
-    if layout.by_role("pocket"):
+    if layout.by_role("guide"):
+        legend = [("제품", "product"), ("가이드 블록", "guide"),
+                  ("구멍(가공)", "hole"), ("플레이트", "plate")]
+    elif layout.by_role("pocket"):
         legend = [("제품", "product"), ("포켓/홈/구멍(가공)", "pocket"),
                   ("플레이트", "plate")]
     else:

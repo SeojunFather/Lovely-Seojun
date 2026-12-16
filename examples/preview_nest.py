@@ -10,7 +10,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from jig_designer.nest import PRESETS, nest_config, compute_nest_layout, nest_bom_rows  # noqa: E402
+from jig_designer.nest import PRESETS, nest_config, compute_nest_layout, nest_bom_rows, dfm_lines  # noqa: E402
 from jig_designer.preview import write_svg  # noqa: E402
 
 
@@ -20,6 +20,7 @@ def main():
     p.add_argument("width", type=float)
     p.add_argument("height", type=float)
     p.add_argument("--preset", choices=sorted(PRESETS))
+    p.add_argument("--mode", choices=["guide", "rect", "exact"])
     p.add_argument("--config", default=os.path.join(ROOT, "config", "nest_config.json"))
     p.add_argument("--out", default="nest_preview")
     a = p.parse_args()
@@ -30,6 +31,8 @@ def main():
             user = json.load(f)
     if a.preset:
         user["preset"] = a.preset
+    if a.mode:
+        user["pocket_mode"] = a.mode
     cfg = nest_config(user)
     lay = compute_nest_layout((0, 0, 0, a.length, a.width, a.height), cfg)
 
@@ -38,6 +41,9 @@ def main():
         print("{:<16} {:<20} {}".format(e.name, e.spec(), e.note))
     for r in nest_bom_rows(lay, cfg):
         print("BOM:", r)
+    print("--- CNC 가공성 검토 ---")
+    for line in dfm_lines(lay):
+        print(line)
     for w in lay.warnings:
         print("[주의]", w)
     print("SVG:", write_svg(lay, a.out + ".svg", scale=3.0))

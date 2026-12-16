@@ -1,19 +1,23 @@
 # -*- coding: utf-8 -*-
-"""NX 안착(포켓) 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준)
+"""NX 안착 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준) v0.3
 
-사용법
-  1. 제품 바디가 들어 있는 파트를 작업 파트로 엽니다.
-     (어셈블리라면 제품을 WAVE 링크로 작업 파트에 가져온 뒤 실행)
-  2. 제품을 지그에 놓일 자세(바닥 = -Z)로 둡니다.
-  3. Alt+F8 에서 이 파일을 실행하고 제품 솔리드 바디를 선택합니다.
-  4. 결과:
-     - NEST_PLATE: 제품 형상대로 파낸 포켓 + 공차 오프셋
-     - 손가락 홈 2곳, 코너 릴리프 4곳, M6 카운터보어 고정 구멍 4곳
-     - <파트명>_NEST_BOM.csv
-  5. Ctrl+Z 한 번으로 전부 되돌릴 수 있습니다.
+실행: 도구 탭 > 저널 > 재생 → 이 파일 → 실행
+  1) 제품 솔리드 바디 선택 (작업 파트 안)
+  2) 안착 방향 정하기
+       - 바닥에 닿을 평면을 클릭  → 그 면이 지그 바닥 쪽
+       - 취소(건너뛰기)           → 지금 화면 방향 사용
+                                    (화면 안쪽 = 바닥, 화면 오른쪽 = 지그 X)
+  3) 결과
+       guide 모드(기본): 평판 + 가이드 블록 6개 + 볼트/다웰 구멍 (포켓 가공 없음)
+       rect  모드      : 2.5D 사각 포켓 + 도그본 릴리프 + 손가락 홈
+       exact 모드      : 제품 형상 그대로 빼기 (비권장)
+       <파트명>_NEST_BOM.csv, <파트명>_NEST_DFM.txt (가공성 검토)
+  Ctrl+Z 한 번으로 전부 되돌릴 수 있습니다.
 
-파라미터: ../config/nest_config.json (지그 유형 preset, 공차, 깊이 등)
+파라미터: ../config/nest_config.json
 """
+import csv
+import io
 import json
 import os
 import sys
@@ -28,13 +32,19 @@ ROOT = os.path.dirname(HERE)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from jig_designer.nest import nest_config, compute_nest_layout, nest_bom_rows  # noqa: E402
+# NX 세션 안에서 모듈이 캐시되므로 수정본을 다시 읽도록 지움
+for _m in [m for m in list(sys.modules) if m == "jig_designer" or m.startswith("jig_designer.")]:
+    del sys.modules[_m]
+
+from jig_designer.nest import nest_config, compute_nest_layout, nest_bom_rows, dfm_lines  # noqa: E402
 from jig_designer.bom import HEADER  # noqa: E402
+from jig_designer.frame import Frame, local_bbox  # noqa: E402
 
 CONFIG_PATH = os.path.join(ROOT, "config", "nest_config.json")
 SOLID_TYPE = 70
 SOLID_BODY_SUBTYPE = 0
-PLATE_COLOR = 130
+SOLID_FACE_SUBTYPE = 2
+COLORS = {"plate": 130, "guide": 186}
 LAYER = 50
 
 
@@ -45,103 +55,89 @@ def main():
     work = session.Parts.Work
     lw = session.ListingWindow
     lw.Open()
-
     if work is None:
         ui.NXMessageBox.Show("Nest Jig", NXOpen.NXMessageBox.DialogType.Error, "열린 파트가 없습니다.")
         return
 
-    product = select_body(ui)
+    product = select_object(ui, "지그를 만들 제품 솔리드 바디를 선택하세요 (작업 파트 안)",
+                            SOLID_TYPE, SOLID_BODY_SUBTYPE)
     if product is None:
         return
 
+    face = select_object(ui, "바닥에 닿을 평면을 선택하세요. 건너뛰면(취소) 현재 화면 방향을 씁니다.",
+                         SOLID_TYPE, SOLID_FACE_SUBTYPE)
+    log = []
+    frame, how = make_frame(uf, work, product, face, log)
+
     user = None
     if os.path.exists(CONFIG_PATH):
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        with io.open(CONFIG_PATH, "r", encoding="utf-8") as f:
             user = json.load(f)
     cfg = nest_config(user)
 
-    bbox = ask_bbox(uf, product.Tag)
-    layout = compute_nest_layout(bbox, cfg)
-    log = []
+    bbox = product_bbox(uf, work, product, frame, log)
+    res = compute_nest_layout(bbox, cfg)
 
     mark = session.SetUndoMark(NXOpen.Session.MarkVisibility.Visible, "Nest Jig")
 
-    # 1) 플레이트
-    plate_el = layout.by_role("plate")[0]
-    plate_feat = make_block(work, plate_el)
+    plate_el = res.by_role("plate")[0]
+    plate_feat = make_block(work, plate_el, frame)
     plate = plate_feat.GetBodies()[0]
     plate.SetName(plate_el.name)
     plate_feat.SetName(plate_el.name)
+    style(session, work, [plate], COLORS["plate"])
 
-    # 2) 제품 형상 빼기 (제품은 남김)
-    try:
-        bool_feat = subtract_keep_tool(work, plate, product)
-        bool_feat.SetName("POCKET")
-        log.append("포켓: 제품 형상으로 파냄")
-    except Exception as ex:
-        log.append("[실패] 포켓 파기: {}".format(ex))
-        bool_feat = None
+    if cfg["pocket_mode"] == "exact":
+        exact_pocket(work, plate, product, plate_el, cfg, log)
 
-    # 3) 포켓 면을 공차만큼 넓히기
-    if bool_feat is not None and cfg["clearance"] > 0:
-        try:
-            faces = pocket_faces(bool_feat, plate_el.bounds()[5])
-            if faces:
-                off = offset_faces(work, faces, -cfg["clearance"])
-                off.SetName("POCKET_CLEARANCE")
-                log.append("포켓 공차: {:g}mm ({}면)".format(cfg["clearance"], len(faces)))
-            else:
-                log.append("[주의] 오프셋할 포켓 면을 찾지 못했습니다. 공차 없이 남았습니다.")
-        except Exception as ex:
-            log.append("[주의] 포켓 공차 오프셋 실패 (공차 없이 남음): {}".format(ex))
-
-    # 4) 손가락 홈, 코너 릴리프, 볼트 구멍 빼기
-    for el in layout.elements:
-        if el.op != "subtract" or el.kind != "cylinder":
+    guide_bodies = []
+    for el in res.elements:
+        if el.role == "plate" or (cfg["pocket_mode"] == "exact" and el.role == "pocket"):
             continue
         try:
-            f = make_cylinder(work, el, target=plate)
-            f.SetName(el.name)
+            target = plate if el.op == "subtract" else None
+            if el.kind == "block":
+                feat = make_block(work, el, frame, target)
+            else:
+                feat = make_cylinder(work, el, frame, target)
+            feat.SetName(el.name)
+            if el.op == "add":
+                for b in feat.GetBodies():
+                    b.SetName(el.name)
+                    guide_bodies.append((el, b))
         except Exception as ex:
             log.append("[실패] {}: {}".format(el.name, ex))
+    style(session, work, [b for _, b in guide_bodies], COLORS["guide"])
 
-    paint(session, work, plate)
+    # 가이드 ↔ 제품 실제 간격 측정 (바운딩박스 위치에 제품 면이 없는지 확인)
+    if guide_bodies:
+        measure_guides(work, product, guide_bodies, cfg["clearance"], log)
+
     session.UpdateManager.DoUpdate(mark)
 
     bom_path = output_path(work, "_NEST_BOM.csv")
+    dfm_path = output_path(work, "_NEST_DFM.txt")
+    report = header_lines(res, cfg, how) + log + ["[주의] " + w for w in res.warnings] + [""] + \
+        ["=== CNC 가공성 검토 ==="] + dfm_lines(res)
     try:
-        write_rows(bom_path, nest_bom_rows(layout, cfg))
-        log.append("BOM 저장: " + bom_path)
+        write_rows(bom_path, nest_bom_rows(res, cfg))
+        with io.open(dfm_path, "w", encoding="utf-8-sig") as f:
+            f.write("\n".join(report) + "\n")
+        report.append("BOM: " + bom_path)
+        report.append("가공성 검토: " + dfm_path)
     except Exception as ex:
-        log.append("BOM 저장 실패: {}".format(ex))
-
-    lw.WriteLine("=== Nest Jig: {} ===".format(cfg["label"]))
-    lw.WriteLine("제품 크기: {:.2f} x {:.2f} x {:.2f}".format(
-        bbox[3] - bbox[0], bbox[4] - bbox[1], bbox[5] - bbox[2]))
-    lw.WriteLine("플레이트: {}  재질: {}".format(plate_el.spec(), cfg["material"]))
-    for line in log:
+        report.append("파일 저장 실패: {}".format(ex))
+    for line in report:
         lw.WriteLine(line)
-    for w in layout.warnings:
-        lw.WriteLine("[주의] " + w)
 
 
-def ask_bbox(uf, tag):
-    """절대좌표 축정렬 바운딩박스 [xmin,ymin,zmin,xmax,ymax,zmax].
-    NX Python 에서는 UF_MODL_ask_bounding_box 가 uf.ModlGeneral 아래에 있습니다."""
-    for holder in ("ModlGeneral", "Modl"):
-        obj = getattr(uf, holder, None)
-        if obj is not None and hasattr(obj, "AskBoundingBox"):
-            return list(obj.AskBoundingBox(tag))
-    raise RuntimeError("AskBoundingBox 를 찾을 수 없습니다.")
+# ---------------------------------------------------------------- 선택 / 방향
 
-
-def select_body(ui):
-    mask = NXOpen.Selection.MaskTriple(SOLID_TYPE, SOLID_BODY_SUBTYPE, 0)
+def select_object(ui, message, typ, subtype):
+    mask = NXOpen.Selection.MaskTriple(typ, subtype, 0)
     resp, obj, _ = ui.SelectionManager.SelectTaggedObject(
-        "포켓을 만들 제품 솔리드 바디를 선택하세요 (작업 파트 안)", "Nest Jig",
-        NXOpen.Selection.SelectionScope.WorkPart,
-        NXOpen.Selection.SelectionAction.ClearAndEnableSpecific,
-        False, False, [mask])
+        message, "Nest Jig", NXOpen.Selection.SelectionScope.WorkPart,
+        NXOpen.Selection.SelectionAction.ClearAndEnableSpecific, False, False, [mask])
     ok = (NXOpen.Selection.Response.Ok, NXOpen.Selection.Response.ObjectSelected,
           NXOpen.Selection.Response.ObjectSelectedByName)
     if resp not in ok or obj is None:
@@ -149,19 +145,106 @@ def select_body(ui):
     return obj
 
 
-def make_block(work, el):
+def make_frame(uf, work, product, face, log):
+    if face is not None:
+        try:
+            n = face_normal(uf, face, product)
+            frame = Frame.from_bottom_normal(n, hint_x=longest_edge_dir(face))
+            return frame, "선택한 바닥면 기준"
+        except Exception as ex:
+            log.append("[주의] 바닥면 법선 계산 실패 → 화면 방향 사용: {}".format(ex))
+    m = work.ModelingViews.WorkView.Matrix
+    zv = (m.Zx, m.Zy, m.Zz)   # 화면에서 사용자 쪽 = 지그 위
+    xv = (m.Xx, m.Xy, m.Xz)   # 화면 오른쪽 = 지그 X
+    frame = Frame.from_bottom_normal(tuple(-c for c in zv), hint_x=xv)
+    return frame, "현재 화면 방향 기준"
+
+
+def face_normal(uf, face, body):
+    if face.SolidFaceType != NXOpen.Face.FaceType.Planar:
+        raise ValueError("평면이 아닙니다.")
+    data = uf.Modeling.AskFaceData(face.Tag)
+    vecs = [v for v in data if isinstance(v, (list, tuple)) and len(v) == 3]
+    point, direction = vecs[0], vecs[1]
+    # 몸체 중심에서 면 쪽을 향하도록 부호 결정 (바깥 법선)
+    b = ask_bbox(uf, body.Tag)
+    center = ((b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, (b[2] + b[5]) / 2.0)
+    to_face = [point[i] - center[i] for i in range(3)]
+    if sum(direction[i] * to_face[i] for i in range(3)) < 0:
+        direction = [-c for c in direction]
+    return tuple(direction)
+
+
+def longest_edge_dir(face):
+    best, vec = 0.0, None
+    for e in face.GetEdges():
+        try:
+            p1, p2 = e.GetVertices()
+        except Exception:
+            continue
+        d = (p2.X - p1.X, p2.Y - p1.Y, p2.Z - p1.Z)
+        L = sum(c * c for c in d)
+        if L > best:
+            best, vec = L, d
+    return vec
+
+
+def ask_bbox(uf, tag):
+    """절대좌표 축정렬 [xmin,ymin,zmin,xmax,ymax,zmax] (NX Python: uf.ModlGeneral)."""
+    for holder in ("ModlGeneral", "Modl"):
+        obj = getattr(uf, holder, None)
+        if obj is not None and hasattr(obj, "AskBoundingBox"):
+            return list(obj.AskBoundingBox(tag))
+    raise RuntimeError("AskBoundingBox 를 찾을 수 없습니다.")
+
+
+def product_bbox(uf, work, body, frame, log):
+    if frame.is_absolute():
+        return ask_bbox(uf, body.Tag)
+    try:
+        m = NXOpen.Matrix3x3()
+        m.Xx, m.Xy, m.Xz = frame.x
+        m.Yx, m.Yy, m.Yz = frame.y
+        m.Zx, m.Zy, m.Zz = frame.z
+        nxm = work.NXMatrices.Create(m)
+        csys = work.CoordinateSystems.CreateCoordinateSystem(NXOpen.Point3d(0.0, 0.0, 0.0), nxm, False)
+        out = uf.ModlGeneral.AskBoundingBoxExact(body.Tag, csys.Tag)
+        corner, dist = out[0], out[2]
+        lo = frame.to_local(tuple(corner))
+        return [lo[0], lo[1], lo[2], lo[0] + dist[0], lo[1] + dist[1], lo[2] + dist[2]]
+    except Exception as ex:
+        log.append("[주의] 정밀 바운딩박스 실패, 꼭짓점 기준으로 계산: {}".format(ex))
+    pts = []
+    for e in body.GetEdges():
+        try:
+            p1, p2 = e.GetVertices()
+            pts += [(p1.X, p1.Y, p1.Z), (p2.X, p2.Y, p2.Z)]
+        except Exception:
+            pass
+    return list(local_bbox(pts, frame))
+
+
+# ---------------------------------------------------------------- 피처 생성
+
+def make_block(work, el, frame, target=None):
     b = work.Features.CreateBlockFeatureBuilder(NXOpen.Features.Feature.Null)
     try:
-        b.BooleanOption.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Create
+        if target is None:
+            b.BooleanOption.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Create
+        else:
+            b.BooleanOption.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Subtract
+            b.BooleanOption.SetTargetBodies([target])
         b.Type = NXOpen.Features.BlockFeatureBuilder.Types.OriginAndEdgeLengths
+        if not frame.is_absolute():
+            b.SetOrientation(NXOpen.Vector3d(*frame.x), NXOpen.Vector3d(*frame.y))
         dx, dy, dz = el.size
-        b.SetOriginAndLengths(NXOpen.Point3d(*el.origin), fmt(dx), fmt(dy), fmt(dz))
+        b.SetOriginAndLengths(NXOpen.Point3d(*frame.to_abs(el.origin)), fmt(dx), fmt(dy), fmt(dz))
         return b.CommitFeature()
     finally:
         b.Destroy()
 
 
-def make_cylinder(work, el, target=None):
+def make_cylinder(work, el, frame, target=None):
     c = work.Features.CreateCylinderBuilder(NXOpen.Features.Feature.Null)
     try:
         if target is None:
@@ -172,89 +255,109 @@ def make_cylinder(work, el, target=None):
         c.Type = NXOpen.Features.CylinderBuilder.Types.AxisDiameterAndHeight
         c.Diameter.RightHandSide = fmt(el.diameter)
         c.Height.RightHandSide = fmt(el.height)
-        origin = NXOpen.Point3d(*el.origin)
+        origin = NXOpen.Point3d(*frame.to_abs(el.origin))
         upd = NXOpen.SmartObject.UpdateOption.WithinModeling
-        c.Axis.Direction = work.Directions.CreateDirection(origin, NXOpen.Vector3d(0.0, 0.0, 1.0), upd)
+        c.Axis.Direction = work.Directions.CreateDirection(origin, NXOpen.Vector3d(*frame.z), upd)
         c.Axis.Point = work.Points.CreatePoint(origin)
         return c.CommitFeature()
     finally:
         c.Destroy()
 
 
-def body_rule(work, bodies):
+def exact_pocket(work, plate, product, plate_el, cfg, log):
+    """비권장 모드: 제품 형상 그대로 빼기 + 공차 오프셋."""
     try:
-        return work.ScRuleFactory.CreateRuleBodyDumb(bodies, True)
-    except TypeError:  # 버전에 따라 인자 1개
-        return work.ScRuleFactory.CreateRuleBodyDumb(bodies)
-
-
-def subtract_keep_tool(work, target, tool):
-    b = work.Features.CreateBooleanBuilderUsingCollector(NXOpen.Features.BooleanFeature.Null)
-    try:
-        b.Operation = NXOpen.Features.Feature.BooleanType.Subtract
+        b = work.Features.CreateBooleanBuilderUsingCollector(NXOpen.Features.BooleanFeature.Null)
         try:
-            b.Targets.Add(target)
-        except AttributeError:
-            b.Target = target
-        coll = work.ScCollectors.CreateCollector()
-        coll.ReplaceRules([body_rule(work, [tool])], False)
-        b.ToolBodyCollector = coll
-        b.RetainTool = True
-        return b.CommitFeature()
-    finally:
-        b.Destroy()
+            b.Operation = NXOpen.Features.Feature.BooleanType.Subtract
+            try:
+                b.Targets.Add(plate)
+            except AttributeError:
+                b.Target = plate
+            coll = work.ScCollectors.CreateCollector()
+            try:
+                rule = work.ScRuleFactory.CreateRuleBodyDumb([product], True)
+            except TypeError:
+                rule = work.ScRuleFactory.CreateRuleBodyDumb([product])
+            coll.ReplaceRules([rule], False)
+            b.ToolBodyCollector = coll
+            b.RetainTool = True
+            feat = b.CommitFeature()
+        finally:
+            b.Destroy()
+        faces = list(feat.GetFaces())
+        if faces and cfg["clearance"] > 0:
+            o = work.Features.CreateOffsetFaceBuilder(NXOpen.Features.Feature.Null)
+            try:
+                o.Distance.RightHandSide = fmt(-cfg["clearance"])
+                o.FaceCollector.ReplaceRules([work.ScRuleFactory.CreateRuleFaceDumb(faces)], False)
+                o.CommitFeature()
+            finally:
+                o.Destroy()
+        log.append("exact 포켓: 제품 형상 빼기 ({}면)".format(len(faces)))
+    except Exception as ex:
+        log.append("[실패] exact 포켓: {}".format(ex))
 
 
-def pocket_faces(bool_feat, plate_top_z):
-    """Boolean 이 만든 면 중 플레이트 윗면을 뺀 나머지 = 포켓 면."""
-    out = []
-    for face in bool_feat.GetFaces():
-        if is_top_face(face, plate_top_z):
-            continue
-        out.append(face)
-    return out
-
-
-def is_top_face(face, z, tol=1e-3):
-    """플레이트 윗면(높이 z 의 수평 평면)인지 확인."""
+def measure_guides(work, product, guide_bodies, clearance, log):
     try:
-        if face.SolidFaceType != NXOpen.Face.FaceType.Planar:
-            return False
-        b = ask_bbox(NXOpen.UF.UFSession.GetUFSession(), face.Tag)
-        return abs(b[2] - z) < tol and abs(b[5] - z) < tol
+        unit = work.UnitCollection.FindObject("MilliMeter")
     except Exception:
-        return False
+        unit = None
+    bad = 0
+    for el, body in guide_bodies:
+        try:
+            md = work.MeasureManager.NewDistance(
+                unit, NXOpen.MeasureManager.MeasureType.Minimum, body, product)
+            gap = md.Value
+        except Exception as ex:
+            log.append("[주의] {} 간격 측정 실패: {}".format(el.name, ex))
+            continue
+        if gap < clearance - 0.005:
+            log.append("[NG] {}: 제품과 간섭 (간격 {:.3f}mm)".format(el.name, gap))
+            bad += 1
+        elif gap > clearance + 0.3:
+            log.append("[주의] {}: 실제 간격 {:.3f}mm (목표 {:g}) → 이 위치에 제품 면이 없을 수 있음, "
+                       "가이드를 옮기세요".format(el.name, gap, clearance))
+            bad += 1
+        else:
+            log.append("[OK] {}: 실제 간격 {:.3f}mm".format(el.name, gap))
+    if not bad:
+        log.append("가이드가 모두 목표 공차로 제품 면에 맞닿습니다.")
 
 
-def offset_faces(work, faces, distance):
-    """포켓 면의 법선은 빈 공간 쪽이므로 음수 거리 = 포켓이 커짐."""
-    b = work.Features.CreateOffsetFaceBuilder(NXOpen.Features.Feature.Null)
-    try:
-        b.Distance.RightHandSide = fmt(distance)
-        rule = work.ScRuleFactory.CreateRuleFaceDumb(faces)
-        b.FaceCollector.ReplaceRules([rule], False)
-        return b.CommitFeature()
-    finally:
-        b.Destroy()
+# ---------------------------------------------------------------- 출력
+
+def header_lines(res, cfg, how):
+    b = res.bbox
+    plate = res.by_role("plate")[0]
+    return [
+        "=== Nest Jig v0.3: {} ({} 모드) ===".format(cfg["label"], cfg["pocket_mode"]),
+        "안착 방향: {}".format(how),
+        "제품 크기(지그 좌표): {:.2f} x {:.2f} x {:.2f}".format(b[3] - b[0], b[4] - b[1], b[5] - b[2]),
+        "플레이트: {}  재질: {}".format(plate.spec(), cfg["material"]),
+        "고정 볼트: {} x {}".format(res.bolt["spec"],
+                                   len([e for e in res.elements if e.name.startswith("MOUNT_HOLE_")])),
+    ]
 
 
-def paint(session, work, body):
+def style(session, work, bodies, color):
+    if not bodies:
+        return
     dm = session.DisplayManager.NewDisplayModification()
     try:
         dm.ApplyToAllFaces = True
-        dm.NewColor = PLATE_COLOR
-        dm.Apply([body])
+        dm.NewColor = color
+        dm.Apply(bodies)
     finally:
         dm.Dispose()
     try:
-        work.Layers.MoveDisplayableObjects(LAYER, [body])
+        work.Layers.MoveDisplayableObjects(LAYER, bodies)
     except Exception:
         pass
 
 
 def write_rows(path, rows):
-    import csv
-    import io
     with io.open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(HEADER)
