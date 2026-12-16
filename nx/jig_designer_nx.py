@@ -50,7 +50,7 @@ def main():
         return
 
     cfg = load_config(CONFIG_PATH if os.path.exists(CONFIG_PATH) else None)
-    bbox = uf.Modl.AskBoundingBox(body.Tag)  # 절대좌표 축정렬 [xmin,ymin,zmin,xmax,ymax,zmax]
+    bbox = ask_bbox(uf, body.Tag)  # 절대좌표 축정렬 [xmin,ymin,zmin,xmax,ymax,zmax]
     layout = compute_layout(bbox, cfg)
 
     mark = session.SetUndoMark(NXOpen.Session.MarkVisibility.Visible, "Jig Designer")
@@ -85,6 +85,16 @@ def main():
     for w in layout.warnings:
         lw.WriteLine("[주의] " + w)
     lw.WriteLine(bom_msg)
+
+
+def ask_bbox(uf, tag):
+    """절대좌표 축정렬 바운딩박스 [xmin,ymin,zmin,xmax,ymax,zmax].
+    NX Python 에서는 UF_MODL_ask_bounding_box 가 uf.ModlGeneral 아래에 있습니다."""
+    for holder in ("ModlGeneral", "Modl"):
+        obj = getattr(uf, holder, None)
+        if obj is not None and hasattr(obj, "AskBoundingBox"):
+            return list(obj.AskBoundingBox(tag))
+    raise RuntimeError("AskBoundingBox 를 찾을 수 없습니다.")
 
 
 def select_body(ui):

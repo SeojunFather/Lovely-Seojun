@@ -60,7 +60,7 @@ def main():
             user = json.load(f)
     cfg = nest_config(user)
 
-    bbox = uf.Modl.AskBoundingBox(product.Tag)
+    bbox = ask_bbox(uf, product.Tag)
     layout = compute_nest_layout(bbox, cfg)
     log = []
 
@@ -123,6 +123,16 @@ def main():
         lw.WriteLine(line)
     for w in layout.warnings:
         lw.WriteLine("[주의] " + w)
+
+
+def ask_bbox(uf, tag):
+    """절대좌표 축정렬 바운딩박스 [xmin,ymin,zmin,xmax,ymax,zmax].
+    NX Python 에서는 UF_MODL_ask_bounding_box 가 uf.ModlGeneral 아래에 있습니다."""
+    for holder in ("ModlGeneral", "Modl"):
+        obj = getattr(uf, holder, None)
+        if obj is not None and hasattr(obj, "AskBoundingBox"):
+            return list(obj.AskBoundingBox(tag))
+    raise RuntimeError("AskBoundingBox 를 찾을 수 없습니다.")
 
 
 def select_body(ui):
@@ -206,14 +216,12 @@ def pocket_faces(bool_feat, plate_top_z):
 
 
 def is_top_face(face, z, tol=1e-3):
-    if face.SolidFaceType != NXOpen.Face.FaceType.Planar:
-        return False
+    """플레이트 윗면(높이 z 의 수평 평면)인지 확인."""
     try:
-        uf = NXOpen.UF.UFSession.GetUFSession()
-        data = uf.Modl.AskFaceData(face.Tag)
-        # (type, point, dir, box, radius, rad_data, norm_dir)
-        point, direction = data[1], data[2]
-        return abs(point[2] - z) < tol and abs(abs(direction[2]) - 1.0) < 1e-6
+        if face.SolidFaceType != NXOpen.Face.FaceType.Planar:
+            return False
+        b = ask_bbox(NXOpen.UF.UFSession.GetUFSession(), face.Tag)
+        return abs(b[2] - z) < tol and abs(b[5] - z) < tol
     except Exception:
         return False
 
