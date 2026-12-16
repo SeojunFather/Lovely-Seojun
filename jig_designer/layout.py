@@ -17,8 +17,9 @@ class Element(object):
     """
 
     def __init__(self, role, name, kind, origin, size=None, diameter=None,
-                 height=None, material="", note=""):
+                 height=None, material="", note="", op="add"):
         self.role = role
+        self.op = op  # "add" = 새 바디, "subtract" = 플레이트에서 빼기
         self.name = name
         self.kind = kind
         self.origin = tuple(float(v) for v in origin)

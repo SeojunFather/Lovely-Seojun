@@ -1,0 +1,16 @@
+{
+  "_comment": "단위 mm. preset: measure / laser / tape / sub_assembly / soldering / heat_staking / gono. clearance, material 을 null 로 두면 preset 값을 씁니다.",
+  "preset": "tape",
+  "clearance": null,
+  "material": null,
+  "pocket_depth": 5,
+  "depth_ratio": 0.5,
+  "floor_thickness": 8,
+  "margin": 25,
+  "finger_notch_diameter": 20,
+  "corner_relief_diameter": 4,
+  "mount_hole_diameter": 6.6,
+  "mount_cbore_diameter": 11,
+  "mount_cbore_depth": 6.5,
+  "mount_hole_inset": 10
+}
