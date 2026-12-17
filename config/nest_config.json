@@ -4,7 +4,7 @@
   "pocket_mode": "auto",
   "_pocket_mode": "auto = rect (실제 지그 기본: 2.5D 포켓) / guide (평판+가이드, 직접 지정할 때만) / exact(비권장)",
   "clearance": null,
-  "embed": null,
+  "embed": 0.5,
   "_embed": "포켓 깊이 / 제품 높이. null 이면 공정 실측값 (Laser 0.5, 벤딩 0.75, 솔더·측정 1.0, Tape 1.4)",
   "pocket_depth": null,
   "material": null,
