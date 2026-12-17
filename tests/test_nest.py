@@ -55,13 +55,13 @@ def test_rect_mode_dogbone_uses_tool_diameter():
     rel = res.by_role("relief")
     t = res.info["tool"]
     assert len(rel) == 4 and all(e.diameter == t for e in rel)
-    # 공구 중심은 포켓 안쪽 45° 대각선, 원이 코너를 1mm 넘어감 (Master 스케치)
+    # 공구 중심은 포켓 안쪽 45° 대각선, 원이 코너를 1.1mm 넘어감 (Master 스케치)
     px0, py0, px1, py1 = res.pocket[:4]
     for e in rel:
         assert px0 < e.origin[0] < px1 and py0 < e.origin[1] < py1
     e = min(rel, key=lambda e: e.origin[0] + e.origin[1])
     d = ((e.origin[0] - px0) ** 2 + (e.origin[1] - py0) ** 2) ** 0.5
-    assert d == pytest.approx(t / 2.0 - 1.0)
+    assert d == pytest.approx(t / 2.0 - 1.1)
     assert "NG" not in grades(res)
 
 

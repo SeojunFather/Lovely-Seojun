@@ -105,7 +105,7 @@ NEST_DEFAULTS = {
 }
 
 
-RELIEF_OVERCUT = 1.0  # 모서리 릴리프 원이 포켓 모서리점을 대각선으로 넘어서는 양 (Master 스케치)
+RELIEF_OVERCUT = 1.1  # 모서리 릴리프 원이 포켓 모서리점을 대각선으로 넘어서는 양 (Master 기준)
 
 
 def nest_config(user=None):
@@ -270,7 +270,7 @@ def compute_nest_layout(bbox, cfg):
         reliefs = []
         if mode == "rect" and cfg["corner_relief"] == "dogbone":
             # 모서리 릴리프 (Master 설계 방식, 2026-12-17 스케치): 원 중심은 포켓 안쪽
-            # 45° 대각선 위, 원이 모서리점에서 대각선 방향으로 1mm 바깥까지 나감.
+            # 45° 대각선 위, 원이 모서리점에서 대각선 방향으로 1.1mm 바깥까지 나감.
             # 중심이 포켓 안이라 같은 공구로 그대로 내려가 깎을 수 있음.
             k = max(tool / 2.0 - RELIEF_OVERCUT, 0.2) / math.sqrt(2.0)
             for (cx, cy, sx, sy) in ((px0, py0, 1, 1), (px1, py0, -1, 1),
@@ -475,7 +475,7 @@ def review(res, cfg, holes, dowels):
             "가공 범위는 제품 바닥 투영 면적 + 공차뿐")
         add(True, "공구 선정", "포켓 폭 {:.2f}mm x 0.8 이하 표준 엔드밀 → ø{:g}".format(
             min(res.pocket[2] - res.pocket[0], res.pocket[3] - res.pocket[1]), tool_d))
-        add(True, "내측 코너", "모서리 릴리프 ø{:g} 4곳: 중심은 포켓 안 45° 대각선, 모서리 밖 1mm까지 (공구 R{:g} 잔류 없음, Master 방식)"
+        add(True, "내측 코너", "모서리 릴리프 ø{:g} 4곳: 중심은 포켓 안 45° 대각선, 모서리 밖 1.1mm까지 (공구 R{:g} 잔류 없음, Master 방식)"
             .format(tool_d, tool_d / 2.0))
     else:
         add(False, "가공 방식", "제품 3D 형상 그대로 빼기: 3축 엔드밀 가공 불가, 불필요 가공 많음 (비권장)")
