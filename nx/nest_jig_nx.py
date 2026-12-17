@@ -123,6 +123,8 @@ def main():
     if guide_bodies:
         measure_guides(work, product, guide_bodies, cfg["clearance"], log)
     dump_hole_api(work)
+    if cfg.get("edge_chamfer") or (cfg.get("chamfer") and res.info["mode"] == "rect"):
+        chamfer_plate(work, plate, plate_el, frame, res, cfg, log)
 
     session.UpdateManager.DoUpdate(mark)
 
@@ -609,6 +611,70 @@ def dump_hole_api(work):
 
 
 # ---------------------------------------------------------------- 출력
+
+def _make_chamfer(work, edges, size):
+    cb = work.Features.CreateChamferBuilder(NXOpen.Features.Feature.Null)
+    try:
+        cb.Option = NXOpen.Features.ChamferBuilder.ChamferOption.SymmetricOffsets
+        try:
+            cb.Method = NXOpen.Features.ChamferBuilder.OffsetMethod.EdgesAlongFaces
+        except Exception:
+            pass
+        try:
+            cb.FirstOffset = fmt(size)
+        except Exception:
+            cb.FirstOffsetExp.SetFormula(fmt(size))
+        try:
+            cb.Tolerance = 0.01
+        except Exception:
+            pass
+        sc = work.ScCollectors.CreateCollector()
+        rule = work.ScRuleFactory.CreateRuleEdgeDumb(edges)
+        sc.ReplaceRules([rule], False)
+        cb.SmartCollector = sc
+        return cb.CommitFeature()
+    finally:
+        cb.Destroy()
+
+
+def chamfer_plate(work, plate, plate_el, frame, res, cfg, log):
+    """판 바깥 모서리(상자 12 모서리)와 포켓 입구(윗면 위 포켓 모서리) 모따기."""
+    x0, y0, z0, x1, y1, z1 = plate_el.bounds()
+    tol = 1e-3
+
+    def on(v, a):
+        return abs(v - a) < tol
+
+    outer, entry = [], []
+    for e in plate.GetEdges():
+        try:
+            p, q = e.GetVertices()
+        except Exception:
+            continue
+        lp = frame.to_local((p.X, p.Y, p.Z))
+        lq = frame.to_local((q.X, q.Y, q.Z))
+
+        def nb(l):
+            return sum([on(l[0], x0) or on(l[0], x1), on(l[1], y0) or on(l[1], y1), on(l[2], z0) or on(l[2], z1)])
+        if nb(lp) >= 2 and nb(lq) >= 2 and sum(on(a, b) for a, b in zip(lp, lq)) >= 2:
+            outer.append(e)
+        elif on(lp[2], z1) and on(lq[2], z1):
+            entry.append(e)
+    if cfg.get("edge_chamfer") and outer:
+        try:
+            f = _make_chamfer(work, outer, cfg["edge_chamfer"])
+            f.SetName("EDGE_CHAMFER")
+            log.append("바깥 모서리 모따기 C{:g}: {}개 모서리".format(cfg["edge_chamfer"], len(outer)))
+        except Exception as ex:
+            log.append("[주의] 바깥 모서리 모따기 실패: {}".format(ex))
+    if cfg.get("chamfer") and entry and res.info["mode"] == "rect":
+        try:
+            f = _make_chamfer(work, entry, cfg["chamfer"])
+            f.SetName("POCKET_CHAMFER")
+            log.append("포켓 입구 모따기 C{:g}: {}개 모서리".format(cfg["chamfer"], len(entry)))
+        except Exception as ex:
+            log.append("[주의] 포켓 입구 모따기 실패 (릴리프 ø2.2 와 겹침 가능): {}".format(ex))
+
 
 def header_lines(res, cfg, how):
     b = res.bbox

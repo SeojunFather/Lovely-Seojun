@@ -25,7 +25,7 @@ PC = "투명 PC: 가공 열로 백화·응력 균열이 생기기 쉬움(절삭 
 ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 포켓이 좁아지므로 공차에 반영."
 PRESETS = {
     # Master: 측정 지그는 유리판(정반) 위에 올려 측정 → 고정 구멍 없음, 재질 대부분 투명 PC
-    "measure": {"label": "치수측정 지그", "material": "투명 PC", "mount": "none",
+    "measure": {"label": "치수측정 지그", "material": "투명 PC", "mount": "none", "edge_chamfer": 0.5,
                 "base_t": 15, "clearance": 0.02, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": PC,
                 # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음 → 기울기만 잡는 깊이
                 # 간극 편측 0.02 + 포켓 폭 공차 +0.03/0 (Master: 0.05 도 큼, CNC 오차 보통 0.03)
@@ -62,6 +62,9 @@ GUIDE_MIN = 8.0
 # 실제 지그에서 쓰는 판 두께 단계
 THICK_STEPS = [6, 8, 10, 12, 15, 20, 22.5, 25, 30, 35]
 # 기준표의 미확정 항목: 가장 흔한 실제 값으로 가정하고 리포트에 남김
+# 자석에 붙는 재질 (마르텐사이트·페라이트계 스테인리스, 탄소강, 공구강)
+MAGNET_FLOOR = 2.0  # 자석 구멍 밑 최소 살 (실측: 7~10T 판 최소 바닥 2.0)
+MAGNETIC = ("SUS630", "17-4", "SUS4", "STS4", "SKD", "SKH", "S45C", "SS400", "SPCC", "SCM", "SUJ")
 ASSUMPTIONS = [
     "볼트 중심~판 끝 = 카운터보어 반지름 + 1.5mm (실제 M3 4.0~5.4, M5 5~8 범위)",
     "다웰 핀 구멍 H7 리머, 핀 m6 (x_t 에 공차가 없어 일반값)",
@@ -105,7 +108,12 @@ NEST_DEFAULTS = {
     "corner_style": "auto",     # auto / radius / relief
     "small_pocket": 12.0,
     "relief_diameter": 2.2,
-    "chamfer": 0.5,
+    "chamfer": 0.5,             # 포켓 입구 모따기
+    "edge_chamfer": None,       # 판 바깥 모서리 모따기 (None 이면 공정 값, 0 이면 없음)
+    # 포켓 바닥 자석: 자성 제품(SUS630 등)을 바닥에 붙여 들뜸·기울기 방지
+    "magnet": None,             # None 이면 제품 재질로 자동 판단
+    "magnet_d": 5.0,            # 실제 지그 자석 ø5 x 3T
+    "magnet_t": 3.0,
     "cnc_tol": 0.03,            # CNC 가공 오차 (Master: 보통 0.03) → 포켓 폭 공차 +cnc_tol/0             # 포켓 입구 모따기 (실측 0.3~1.0, 대부분 0.5)
 
     "finger_notch_diameter": 20.0,  # 완전 묻힘일 때만 (실측 ø20~30)
@@ -139,6 +147,11 @@ def nest_config(user=None):
         cfg["guide_material"] = cfg["material"]
     if cfg.get("embed") in (None, ""):
         cfg["embed"] = preset["embed"]
+    if cfg.get("edge_chamfer") is None:
+        cfg["edge_chamfer"] = preset.get("edge_chamfer", 0.0)
+    if cfg.get("magnet") is None:
+        pm = (cfg.get("product_material") or "").upper().replace(" ", "")
+        cfg["magnet"] = any(k in pm for k in MAGNETIC)
     if cfg.get("mount") is None:
         cfg["mount"] = preset.get("mount", "bolt")
     cfg["base_t"] = preset["base_t"]
@@ -290,6 +303,12 @@ def compute_nest_layout(bbox, cfg):
         info["depth"] = depth
         fl = float(cfg["floor_thickness"])
         need = depth + fl
+        need_why = "포켓 {:.2f} + 바닥 최소 {:g}".format(depth, fl)
+        if cfg["magnet"]:
+            mneed = depth + float(cfg["magnet_t"]) + MAGNET_FLOOR
+            if mneed > need:
+                need = mneed
+                need_why = "포켓 {:.2f} + 자석 {:g}T + 자석 밑 살 {:g}".format(depth, cfg["magnet_t"], MAGNET_FLOOR)
         if cfg["plate_thickness"] and float(cfg["plate_thickness"]) >= need:
             thick = float(cfg["plate_thickness"])
             info["thick_reason"] = "직접 지정 {:g}T".format(thick)
@@ -298,8 +317,10 @@ def compute_nest_layout(bbox, cfg):
                 warnings.append("지정 두께 {:g}T 가 포켓 깊이+바닥 {:.1f}mm 보다 얇아 두께 단계로 올립니다."
                                 .format(cfg["plate_thickness"], need))
             thick = snap_thickness(max(need, cfg["base_t"]))
-            info["thick_reason"] = "포켓 {:.2f} + 바닥 최소 {:g} = {:.2f}, 공정 기본 {:g}T → 두께 단계 {:g}T".format(
-                depth, fl, need, cfg["base_t"], thick)
+            gov = ("필요 두께가 결정" if snap_thickness(need) >= cfg["base_t"]
+                   else "공정 기본 두께가 결정 (필요 두께는 {:g}T)".format(snap_thickness(need)))
+            info["thick_reason"] = "{} = {:.2f}, 공정 기본 {:g}T → 두께 단계 {:g}T: {}".format(
+                need_why, need, cfg["base_t"], thick, gov)
         floor = thick - depth
         info["floor"] = floor
         top = zmin + depth
@@ -429,6 +450,28 @@ def compute_nest_layout(bbox, cfg):
                                origin=(x, y, top - info["notch_depth"] - (1.0 if info["notch_through"] else 0.0)),
                                diameter=info["fd"], height=h + (1.0 if info["notch_through"] else 0.0),
                                note="손가락 홈 ø{:g}".format(info["fd"]), op="subtract"))
+
+    # --- 포켓 바닥 자석 (제품 바닥 아래) ---
+    magnets = []
+    if mode == "rect" and cfg["magnet"]:
+        md, mt = float(cfg["magnet_d"]), float(cfg["magnet_t"])
+        long_x = lx >= ly
+        L, S = (lx, ly) if long_x else (ly, lx)
+        if S >= md + 0.5 and info["floor"] >= mt + MAGNET_FLOOR - 1e-6:
+            n = 1 if L < 2 * md + 4.0 else (2 if L < 60 else 3)
+            a = (xmin if long_x else ymin) + md / 2.0 + 1.0
+            b = (xmax if long_x else ymax) - md / 2.0 - 1.0
+            cs = (ymin + ymax) / 2.0 if long_x else (xmin + xmax) / 2.0
+            for i, t in enumerate(_spread(a, b, n) if n > 1 else [((xmin + xmax) if long_x else (ymin + ymax)) / 2.0], 1):
+                x, y = (t, cs) if long_x else (cs, t)
+                magnets.append((x, y))
+                els.append(hole("magnet", "MAGNET_{}".format(i), x, y, zmin, -1, "simple",
+                                diameter=md, depth=mt, through=False,
+                                note="자석 ø{:g}x{:g}T 매립 (포켓 바닥, 제품 바닥 아래)".format(md, mt)))
+        else:
+            warnings.append("자석 ø{:g}x{:g} 을 넣을 자리가 없습니다 (제품 짧은 변 {:.1f}, 바닥 두께 {:.1f})."
+                            .format(md, mt, S, info["floor"]))
+    info["magnets"] = magnets
 
     # --- 플레이트 고정 볼트 구멍 (위에서 카운터보어) ---
     ed = edge_distance(bolt)
@@ -632,6 +675,14 @@ def review(res, cfg, holes, dowels):
         add(True, "다웰 핀", "ø{:g} H7 리머 {}개, 대각 비대칭: 재조립 반복성·오조립 방지"
             .format(dowel_for(bolt), len(dowels)))
 
+    if info.get("magnets"):
+        add(True, "자석", "ø{:g}x{:g}T {}개를 포켓 바닥에 매립: 제품({})이 자성 재질이라 바닥에 붙어 들뜸·기울기 방지. "
+            "구멍 ø{:g} 깊이 {:g}, 자석 윗면 = 포켓 바닥 (본드 고정). 남는 바닥 {:.1f}mm".format(
+                cfg["magnet_d"], cfg["magnet_t"], len(info["magnets"]), cfg.get("product_material"),
+                cfg["magnet_d"], cfg["magnet_t"], info["floor"] - cfg["magnet_t"]))
+    if cfg.get("edge_chamfer"):
+        add(True, "바깥 모서리", "판 바깥 모서리 12곳 C{:g} 모따기: 손으로 자주 잡는 지그 (실측 모따기 0.3~1.0, 대부분 0.5)"
+            .format(cfg["edge_chamfer"]))
     if mode != "guide":
         add(None, "포켓 입구", "C{:g} 모따기 (실측 0.3~1.0, 대부분 0.5): 도면 지시".format(cfg["chamfer"]))
     tol = cfg.get("cnc_tol") or max(0.02, c / 2.0)
@@ -640,6 +691,8 @@ def review(res, cfg, holes, dowels):
     add(None, "재질 가공", cfg["machining_note"])
     if res.thick < 10 and "POM" in cfg["material"]:
         add(None, "판 휨", "POM 판 두께 {:.1f}mm: 10mm 미만은 가공 후 휨 가능성 큼".format(res.thick))
+    if info.get("magnets"):
+        add(None, "가정", "자석 구멍 = 자석 지름 그대로 + 본드 고정, 자석 위치는 제품 바운딩박스 중심선 기준 (실제 바닥 접촉면 확인 필요)")
     for a in ASSUMPTIONS:
         if not holes and ("볼트" in a or "다웰" in a or "카운터보어" in a):
             continue

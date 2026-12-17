@@ -158,3 +158,13 @@ def test_measure_jig_has_no_mount_holes():
     assert "PC" in nest_config({"preset": "measure"})["material"]
     assert r.info["depth"] < 30.6 / 2 and not r.by_role("notch")
     assert "NG" not in grades(r)
+
+
+def test_magnet_and_chamfer_for_magnetic_product():
+    cfg = nest_config({"preset": "measure", "product_material": "SUS630 MIM"})
+    assert cfg["magnet"] and cfg["edge_chamfer"] == 0.5
+    r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), cfg)
+    mags = [e for e in r.elements if e.name.startswith("MAGNET_")]
+    assert len(mags) == 2 and all(e.hole["depth"] == 3.0 for e in mags)
+    assert r.info["floor"] >= 3.0 + 2.0 - 1e-9
+    assert not nest_config({"preset": "measure", "product_material": "SUS304"})["magnet"]
