@@ -26,9 +26,9 @@ ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 
 PRESETS = {
     # Master: 측정 지그는 유리판(정반) 위에 올려 측정 → 고정 구멍 없음, 재질 대부분 투명 PC
     "measure": {"label": "치수측정 지그", "material": "투명 PC", "mount": "none",
-                "base_t": 15, "clearance": 0.05, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": PC,
+                "base_t": 15, "clearance": 0.02, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": PC,
                 # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음 → 기울기만 잡는 깊이
-                # 간극 0.05: 실측 판 끼움 0.05 / 커넥터 최소 0.04 (Master: 0.3 은 너무 큼)
+                # 간극 편측 0.02 + 포켓 폭 공차 +0.03/0 (Master: 0.05 도 큼, CNC 오차 보통 0.03)
                 "assumed": ["묻힘", "간극"]},
     "cmm": {"label": "CMM·EOL 검사 지그", "material": "베이클라이트", "base_t": 30,
             "clearance": 1.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE, "assumed": ["간극", "묻힘"]},
@@ -105,7 +105,8 @@ NEST_DEFAULTS = {
     "corner_style": "auto",     # auto / radius / relief
     "small_pocket": 12.0,
     "relief_diameter": 2.2,
-    "chamfer": 0.5,             # 포켓 입구 모따기 (실측 0.3~1.0, 대부분 0.5)
+    "chamfer": 0.5,
+    "cnc_tol": 0.03,            # CNC 가공 오차 (Master: 보통 0.03) → 포켓 폭 공차 +cnc_tol/0             # 포켓 입구 모따기 (실측 0.3~1.0, 대부분 0.5)
 
     "finger_notch_diameter": 20.0,  # 완전 묻힘일 때만 (실측 ø20~30)
     "finger_notch_offset": 3.0,     # 홈 중심이 포켓 벽 바깥으로 나간 거리 (가정)
@@ -212,10 +213,11 @@ def pocket_depth(lz, cfg, w=None):
         d = float(cfg["pocket_depth"])
         return d, "직접 지정 {:g}mm".format(d)
     if cfg["embed"] == "stable":
-        c = float(cfg["clearance"])
+        # 기울기는 가장 헐거운 경우로 계산: 편측 간극 + 포켓 폭 공차의 절반
+        c = float(cfg["clearance"]) + float(cfg.get("cnc_tol") or 0) / 2.0
         d = stable_depth(w, lz, c)
         tilt = math.degrees(math.atan(2.0 * c / d))
-        why = ("{}: 여러 면을 재야 해서 기울기만 잡는 깊이로 묻음. 기울기 tanθ = 양쪽 간극 2x{:g} / 깊이 → "
+        why = ("{}: 여러 면을 재야 해서 기울기만 잡는 깊이로 묻음. 기울기 tanθ = 최대 양쪽 간극 2x{:g} / 깊이 → "
                "{:g}° 이하가 되는 깊이 {:.2f}mm (제품 위끝 흔들림 {:.2f}mm, 바닥 짧은 변 {:.2f} 기준 쓰러짐 각 {:.0f}°)").format(
                    cfg["label"], c, MAX_TILT_DEG, d, lz * math.tan(math.radians(tilt)), w,
                    math.degrees(math.atan(w / lz)))
@@ -632,8 +634,9 @@ def review(res, cfg, holes, dowels):
 
     if mode != "guide":
         add(None, "포켓 입구", "C{:g} 모따기 (실측 0.3~1.0, 대부분 0.5): 도면 지시".format(cfg["chamfer"]))
-    add(None, "공차 지시", "제품 맞닿는 치수 +{:.2f}/0 지시 권장 (제품 최대치수 + 공차 {:g})"
-        .format(max(0.02, c / 2.0), c))
+    tol = cfg.get("cnc_tol") or max(0.02, c / 2.0)
+    add(None, "공차 지시", "포켓 폭 +{:g}/0 지시 (CNC 오차 {:g}가 작게 나와도 제품이 들어가게). "
+        "편측 간극 {:g} ~ {:g}".format(tol, tol, c, c + tol / 2.0))
     add(None, "재질 가공", cfg["machining_note"])
     if res.thick < 10 and "POM" in cfg["material"]:
         add(None, "판 휨", "POM 판 두께 {:.1f}mm: 10mm 미만은 가공 후 휨 가능성 큼".format(res.thick))
