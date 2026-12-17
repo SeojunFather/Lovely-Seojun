@@ -43,6 +43,14 @@ python examples/preview_layout.py 200 120 40 --clamp both --out jig
 python -m pytest -q
 ```
 
+## v0.5: Master 실제 지그 기준표 반영
+- 공정 프리셋(`preset`): measure, cmm, laser, laser_weld, heat_staking, soldering, induction, tensile, rf, bending, tape, sub_assembly, gono.
+  재질과 기본 판 두께는 실제 지그 53종 분석값입니다(레이저 AL 아노다이징, 솔더·열융착·CMM은 베이클라이트 등). 자료가 없는 공정은 가장 흔한 값으로 가정하고 리포트에 [가정]으로 남깁니다.
+- 판 두께는 6/8/10/12/15/20/22.5/25/30/35 단계 중에서만 고릅니다(포켓 깊이 + 바닥 최소 5mm 이상).
+- 볼트는 판 두께로 고릅니다(8T 이하 M3, 14T 이하 M5, 15T 이상 M6). 간격은 50mm 피치, 포켓 여유는 편측 0.2mm입니다.
+- 볼트 구멍은 NX **나사 간격 구멍**(ISO "Socket Head, 4762", Normal H13)으로 만듭니다. 치수는 NX 표준 파일
+  `UGII/modeling_standards/NX_Screw_Clearance_Hole_Standard.xml` 값입니다(저널에서는 NX가 치수를 자동으로 채우지 않으므로 같은 값을 직접 넣습니다).
+
 ## 안착 지그 모듈 (v0.4)
 
 치수측정, Laser 가공, Tape 조립, 부자재 조립, Soldering, 열융착, 고노 지그처럼 제품을 올려 놓고 위치를 잡는 지그입니다.
