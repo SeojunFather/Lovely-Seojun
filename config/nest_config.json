@@ -1,6 +1,6 @@
 {
   "_comment": "단위 mm. preset(공정): measure / cmm / laser / laser_weld / heat_staking / soldering / induction / tensile / rf / bending / tape / sub_assembly / gono. 재질·판 두께·간극·묻힘 비율은 Master 실제 지그 측정값에서 공정별로 채워집니다. null 이면 preset 값.",
-  "preset": "tape",
+  "preset": "measure",
   "pocket_mode": "auto",
   "_pocket_mode": "auto = rect (실제 지그 기본: 2.5D 포켓) / guide (평판+가이드, 직접 지정할 때만) / exact(비권장)",
   "clearance": null,
