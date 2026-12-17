@@ -269,11 +269,12 @@ def compute_nest_layout(bbox, cfg):
         bottom = zmin - floor
         reliefs = []
         if mode == "rect" and cfg["corner_relief"] == "dogbone":
-            # 원이 포켓 모서리점을 정확히 지나면 NX 부울이 '두께 0 접촉'으로 실패하므로
-            # 모서리를 0.1mm 넘게 덮도록 중심을 안쪽으로 당김 (가공상으로도 모서리 R 잔류 없음)
-            k = (tool / 2.0 - RELIEF_OVERCUT) / math.sqrt(2.0)
-            for (cx, cy, sx, sy) in ((px0, py0, -1, -1), (px1, py0, 1, -1),
-                                     (px1, py1, 1, 1), (px0, py1, -1, 1)):
+            # 도그본: 공구 중심을 포켓 '안쪽' 대각선 위에 두고, 공구 날 끝이 모서리점을
+            # 0.1mm 넘어가게 함. 중심이 포켓 안이라 같은 공구로 그대로 내려가 깎을 수 있음.
+            # (중심을 포켓 밖에 두면 원과 포켓이 얇은 목으로만 이어져 가공 불가 - v0.5 오류)
+            k = (tool / 2.0 + RELIEF_OVERCUT) / math.sqrt(2.0)
+            for (cx, cy, sx, sy) in ((px0, py0, 1, 1), (px1, py0, -1, 1),
+                                     (px1, py1, -1, -1), (px0, py1, 1, -1)):
                 reliefs.append((cx + sx * k, cy + sy * k))
         info["reliefs"] = reliefs
         fd = float(cfg["finger_notch_diameter"] or 0)
