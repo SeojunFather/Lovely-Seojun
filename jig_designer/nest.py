@@ -21,10 +21,12 @@ from .layout import Element, Layout
 #   base_t   : 이 공정 베이스로 실제로 쓴 판 두께 (필요 두께가 더 크면 두께 단계에서 올림)
 #   assumed  : 실제 지그 자료(사양서)가 없어 가장 흔한 값으로 가정한 항목
 BAKE = "베이클라이트: 초경 공구, 분진 집진, 모서리 깨짐 주의(C0.3 모따기). 열에 강해 솔더·열융착에 사용."
+PC = "투명 PC: 가공 열로 백화·응력 균열이 생기기 쉬움(절삭 이송 낮게, 냉각). 알코올·용제 세척 시 크랙 주의. 측정 시 비춰 보이도록 윗면·포켓 벽 투명 마무리 권장."
 ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 포켓이 좁아지므로 공차에 반영."
 PRESETS = {
-    "measure": {"label": "치수측정 지그", "material": "베이클라이트 (소형 블록은 아세탈)",
-                "base_t": 15, "clearance": 1.5, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": BAKE,
+    # Master: 측정 지그는 유리판(정반) 위에 올려 측정 → 고정 구멍 없음, 재질 대부분 투명 PC
+    "measure": {"label": "치수측정 지그", "material": "투명 PC", "mount": "none",
+                "base_t": 15, "clearance": 1.5, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": PC,
                 # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음 → 안 쓰러지는 최소 깊이
                 "assumed": ["묻힘"]},
     "cmm": {"label": "CMM·EOL 검사 지그", "material": "베이클라이트", "base_t": 30,
@@ -72,7 +74,8 @@ NEST_DEFAULTS = {
     "clearance": None,          # None 이면 프리셋 값
     "material": None,
     "load": None,               # light / medium / heavy (볼트 크기 선정)
-    "base_material": "steel",   # 지그를 고정하는 상대물 (나사 물림 길이 계산)
+    "base_material": "steel",
+    "product_material": None,   # 제품 재질·공정 (리포트 기록용), 예: "SUS630 MIM"   # 지그를 고정하는 상대물 (나사 물림 길이 계산)
 
     # auto : rect 와 같음 (실제 지그 기본 = 사각 포켓)
     # guide: 평판 + 가이드 블록 (포켓 없음, 직접 지정할 때만)
@@ -106,6 +109,7 @@ NEST_DEFAULTS = {
     "finger_notch_diameter": 20.0,  # 완전 묻힘일 때만 (실측 ø20~30)
     "finger_notch_offset": 3.0,     # 홈 중심이 포켓 벽 바깥으로 나간 거리 (가정)
     "finger_notch_extra": 3.0,      # 홈 깊이 = 포켓 + 3 (실측 3~5, 바닥이 남지 않으면 관통)
+    "mount": None,              # None 이면 공정 값. bolt: 볼트+다웰 고정 / none: 올려놓고 사용(구멍 없음)
     "bolt": None,
     "max_bolt_pitch": 50.0,     # 실제 지그 베이스 볼트 50mm 격자
     "dowel": True,
@@ -131,6 +135,8 @@ def nest_config(user=None):
         cfg["guide_material"] = cfg["material"]
     if cfg.get("embed") in (None, ""):
         cfg["embed"] = preset["embed"]
+    if cfg.get("mount") is None:
+        cfg["mount"] = preset.get("mount", "bolt")
     cfg["base_t"] = preset["base_t"]
     cfg["assumed"] = list(preset.get("assumed", []))
     cfg["label"] = preset["label"]
@@ -336,6 +342,8 @@ def compute_nest_layout(bbox, cfg):
         ed = edge_distance(bolt)
         need = max(reach + min_wall + bolt["cbore_d"] / 2.0 + ed + 0.5, 2.0 * ed,
                    reach + float(cfg["pocket_edge_min"]))
+        if cfg["mount"] == "none":
+            need = reach + float(cfg["pocket_edge_min"])
         if cfg["margin"] is not None:
             if margin < need:
                 warnings.append("margin {:g}mm 가 볼트/벽두께 기준 {:.1f}mm 보다 작습니다."
@@ -424,6 +432,8 @@ def compute_nest_layout(bbox, cfg):
     xs = _spread(pb[0] + ed, pb[3] - ed, nx_)
     ys = _spread(pb[1] + ed, pb[4] - ed, ny_)
     holes = [(x, y) for x in xs for y in ys if x in (xs[0], xs[-1]) or y in (ys[0], ys[-1])]
+    if cfg["mount"] == "none":
+        holes = []
     for i, (x, y) in enumerate(holes, 1):
         els.append(hole("hole", "MOUNT_{}".format(i), x, y, top, -1, "counterbore",
                         screw=bolt["name"], diameter=bolt["hole"], depth=thick,
@@ -432,7 +442,7 @@ def compute_nest_layout(bbox, cfg):
                             bolt["spec"], bolt["cbore_d"], bolt["cbore_depth"], bolt["hole"])))
 
     dowels = []
-    if cfg["dowel"]:
+    if cfg["dowel"] and cfg["mount"] != "none":
         dd = dowel_for(bolt)
         off = bolt["cbore_d"] / 2.0 + dd / 2.0 + 4.0
         dowels = [(xs[0] + off, ys[0]), (xs[-1], ys[-1] - off * 1.5)]
@@ -496,6 +506,8 @@ def review(res, cfg, holes, dowels):
     def add(ok, item, text):
         out.append(("OK" if ok is True else ("주의" if ok is None else "NG"), item, text))
 
+    if cfg.get("product_material"):
+        add(True, "제품", cfg["product_material"])
     # 0. 묻힘 깊이 (공정별 실측 비율)
     if mode == "rect":
         add(None if "묻힘" in cfg["assumed"] else True, "묻힘 깊이",
@@ -603,9 +615,13 @@ def review(res, cfg, holes, dowels):
             "{:.1f}mm ({}) / 기준 {:g}mm (실측 M3 볼트 중심~끝 4.0~5.4)".format(
                 edge_worst[0], edge_worst[1], EDGE_WALL))
 
-    for r in bolt["reasons"]:
+    if cfg["mount"] == "none":
+        add(True, "고정", "없음: {}는 유리판 위에 올려놓고 측정 (척·볼트 고정 안 함, Master 기준) → 볼트·다웰·카운터보어 없음"
+            .format(cfg["label"]))
+    for r in (bolt["reasons"] if holes else []):
         add(None if r.startswith("[주의]") else True, "고정 볼트", r)
-    add(True, "고정 볼트", "{} {} {}개: 구멍 기능 카운터보어 ø{:g}x{:g}, 관통 ø{:g}".format(
+    if holes:
+        add(True, "고정 볼트", "{} {} {}개: 구멍 기능 카운터보어 ø{:g}x{:g}, 관통 ø{:g}".format(
         cfg["screw_standard"], bolt["spec"], len(holes), bolt["cbore_d"], bolt["cbore_depth"],
         bolt["hole"]))
     if dowels:
@@ -620,7 +636,15 @@ def review(res, cfg, holes, dowels):
     if res.thick < 10 and "POM" in cfg["material"]:
         add(None, "판 휨", "POM 판 두께 {:.1f}mm: 10mm 미만은 가공 후 휨 가능성 큼".format(res.thick))
     for a in ASSUMPTIONS:
+        if not holes and ("볼트" in a or "다웰" in a or "카운터보어" in a):
+            continue
+        if "완전 묻힘" in a and not (mode == "rect" and cfg["embed"] != "stable" and float(cfg["embed"]) >= 1):
+            continue
+        if "손가락 홈" in a and not info["notches"]:
+            continue
         add(None, "가정", a)
+    if cfg["embed"] == "stable" and mode == "rect":
+        add(None, "가정", "쓰러짐 깊이 안전율 {:g}, 최소 깊이 {:g}mm".format(STABLE_SF, STABLE_MIN))
     return out
 
 

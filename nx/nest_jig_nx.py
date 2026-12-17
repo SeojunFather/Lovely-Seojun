@@ -618,8 +618,9 @@ def header_lines(res, cfg, how):
         "안착 방향: {}".format(how),
         "제품 크기(지그 좌표): {:.2f} x {:.2f} x {:.2f}".format(b[3] - b[0], b[4] - b[1], b[5] - b[2]),
         "플레이트: {}  재질: {}".format(plate.spec(), cfg["material"]),
-        "고정 볼트: {} x {}".format(res.bolt["spec"],
-                                   len([e for e in res.elements if e.name.startswith("MOUNT_")])),
+        ("고정: 없음 (올려놓고 사용)" if cfg.get("mount") == "none" else
+         "고정 볼트: {} x {}".format(res.bolt["spec"],
+                                    len([e for e in res.elements if e.name.startswith("MOUNT_")]))),
     ]
 
 

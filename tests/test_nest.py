@@ -148,3 +148,12 @@ def test_bom_and_report_and_svg():
     assert "가이드 블록" in names and "다웰 핀" in names
     assert any("고정 볼트" in l for l in dfm_lines(res))
     assert layout_to_svg(res).startswith("<svg")
+
+
+def test_measure_jig_has_no_mount_holes():
+    # Master: 측정 지그는 유리판 위에 올려 측정 → 볼트·다웰 없음, 재질 투명 PC, 전부 묻지 않음
+    r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), nest_config({"preset": "measure", "clearance": 0.3}))
+    assert not [e for e in r.elements if getattr(e, "hole", None)]
+    assert "PC" in nest_config({"preset": "measure"})["material"]
+    assert r.info["depth"] < 30.6 / 2 and not r.by_role("notch")
+    assert "NG" not in grades(r)
