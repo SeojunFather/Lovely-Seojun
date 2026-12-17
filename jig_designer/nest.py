@@ -17,29 +17,52 @@ from .fasteners import (select_bolt, select_guide_screw, bolt_count, edge_distan
                         dowel_for, thread_spec)
 from .layout import Element, Layout
 
+# 공정별 기본값: Master 실제 지그 53종 분석(설계 기준표, 2026-12-17)
+#   base_t   : 이 공정 베이스로 실제로 쓴 판 두께 (필요 두께가 더 크면 두께 단계에서 올림)
+#   assumed  : 실제 지그 자료(사양서)가 없어 가장 흔한 값으로 가정한 항목
+BAKE = "베이클라이트: 초경 공구, 분진 집진, 모서리 깨짐 주의(C0.3 모따기). 열에 강해 솔더·열융착에 사용."
+ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 포켓이 좁아지므로 공차에 반영."
 PRESETS = {
-    "measure": {"label": "치수측정 지그", "material": "A6061 (흑색 아노다이징)",
-                "clearance": 0.05, "load": "light", "min_wall": 3.0,
-                "machining": "일반 초경 엔드밀. 아노다이징 두께(약 10~20㎛)만큼 포켓이 좁아지므로 공차에 반영."},
-    "laser": {"label": "Laser 가공 지그", "material": "A6061 (흑색 아노다이징, 반사 방지)",
-              "clearance": 0.1, "load": "medium", "min_wall": 3.0,
-              "machining": "일반 초경 엔드밀. 레이저 조사 영역 아래는 관통 또는 도피 홈 검토."},
-    "tape": {"label": "Tape 조립 지그", "material": "POM (백색)", "clearance": 0.1,
-             "load": "light", "min_wall": 2.5,
-             "machining": "POM은 열에 약해 고속 저절입, 버 제거 필요. 두께 10mm 이하 판은 휨 주의."},
-    "sub_assembly": {"label": "부자재 조립 지그", "material": "POM (백색)", "clearance": 0.1,
-                     "load": "light", "min_wall": 2.5,
-                     "machining": "POM은 열에 약해 고속 저절입, 버 제거 필요."},
-    "soldering": {"label": "Soldering 지그", "material": "Durostone (내열 합성석)",
-                  "clearance": 0.15, "load": "medium", "min_wall": 3.0,
-                  "machining": "유리섬유 복합재: 초경/다이아 코팅 공구, 분진 집진 필요, 공구 마모 큼."},
-    "heat_staking": {"label": "열융착 지그", "material": "Durostone (내열 합성석)",
-                     "clearance": 0.1, "load": "medium", "min_wall": 3.0,
-                     "machining": "유리섬유 복합재: 초경/다이아 코팅 공구, 분진 집진 필요."},
-    "gono": {"label": "고노(Go/No-go) 지그", "material": "SKD11 (HRC58~60)",
-             "clearance": 0.02, "load": "light", "min_wall": 4.0,
-             "machining": "열처리 후 정삭 또는 와이어컷/연삭 마무리 필요. 공차 ±0.005 수준이면 연삭."},
+    "measure": {"label": "치수측정 지그", "material": "베이클라이트 (소형 블록은 아세탈)",
+                "base_t": 15, "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE},
+    "cmm": {"label": "CMM·EOL 검사 지그", "material": "베이클라이트", "base_t": 30,
+            "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE},
+    "laser": {"label": "Laser 가공 지그", "material": "A6061 + 아노다이징", "base_t": 6,
+              "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": ALU},
+    "laser_weld": {"label": "Laser 용접 지그", "material": "A6061 + 아노다이징", "base_t": 15,
+                   "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": ALU},
+    "heat_staking": {"label": "열융착 지그", "material": "베이클라이트", "base_t": 35,
+                     "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": BAKE},
+    "soldering": {"label": "Soldering 지그", "material": "베이클라이트", "base_t": 20,
+                  "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE},
+    "induction": {"label": "유도가열 접합 지그", "material": "A6061", "base_t": 10,
+                  "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": ALU},
+    "tensile": {"label": "인장력 시험 지그", "material": "A6061", "base_t": 12,
+                "clearance": 0.2, "load": "heavy", "min_wall": 1.5, "machining": ALU},
+    "rf": {"label": "RF 검사 지그", "material": "베이클라이트", "base_t": 8, "clearance": 0.2,
+           "load": "light", "min_wall": 1.5, "machining": BAKE, "assumed": ["재질"]},
+    "bending": {"label": "벤딩·프레스 지그", "material": "A6061", "base_t": 20, "clearance": 0.2,
+                "load": "heavy", "min_wall": 1.5, "machining": ALU, "assumed": ["재질"]},
+    "tape": {"label": "Tape 조립 지그", "material": "베이클라이트", "base_t": 6, "clearance": 0.2,
+             "load": "light", "min_wall": 1.5, "machining": BAKE, "assumed": ["재질", "판 두께"]},
+    "sub_assembly": {"label": "부자재 조립 지그", "material": "베이클라이트", "base_t": 6,
+                     "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE,
+                     "assumed": ["재질", "판 두께"]},
+    "gono": {"label": "고노(Go/No-go) 지그", "material": "SKD11 (HRC58~60)", "base_t": 20,
+             "clearance": 0.02, "load": "light", "min_wall": 3.0,
+             "machining": "열처리 후 정삭 또는 와이어컷/연삭 마무리 필요.",
+             "assumed": ["재질", "판 두께", "공차"]},
 }
+GUIDE_MIN = 8.0
+# 실제 지그에서 쓰는 판 두께 단계
+THICK_STEPS = [6, 8, 10, 12, 15, 20, 22.5, 25, 30, 35]
+# 기준표의 미확정 항목: 가장 흔한 실제 값으로 가정하고 리포트에 남김
+ASSUMPTIONS = [
+    "볼트 중심~판 끝 = 카운터보어 반지름 + 1.5mm (실제 M3 4.0~5.4, M5 5~8 범위)",
+    "다웰 핀 구멍 H7 리머, 핀 m6 (x_t 에 공차가 없어 일반값)",
+    "포켓 여유 편측 0.2mm (열융착 수정서: 0.2 더 키움)",
+    "관통·카운터보어 = NX 구멍 시리즈 ISO 소켓헤드 Normal(H13) 값 (Master 결정)",
+]
 
 NEST_DEFAULTS = {
     "preset": "tape",
@@ -56,15 +79,15 @@ NEST_DEFAULTS = {
     # 세장비 구간별 묻힘 비율: [상한, 비율]. 0 이면 묻지 않고 가이드
     "embed_rules": [[1.5, 0.0], [3.0, 0.3333], [1e9, 0.5]],
     "pocket_depth": None,       # 직접 지정(mm) 하면 embed_rules 무시
-    "floor_thickness": 8.0,     # 포켓 바닥 아래 남는 두께
-    "plate_thickness": 12.0,    # guide 모드 평판 두께
+    "floor_thickness": 5.0,     # 포켓 바닥 아래 최소 두께 (판 두께 단계로 올리면 더 두꺼워짐)
+    "plate_thickness": None,    # None 이면 공정 base_t, 포켓이 있으면 깊이+바닥을 두께 단계로 올림
     "margin": None,             # None 이면 볼트·벽두께로 자동 계산
 
     "guide_height": 5.0,
     "guide_length": 15.0,
     "guide_width": 10.0,
     "guide_inset_ratio": 0.2,
-    "guide_material": "POM (백색)",
+    "guide_material": None,     # None 이면 판과 같은 재질 (실제 지그: 가이드도 판 재질)
 
     # CNC 조건
     "tool_diameter": 12.0,      # 사용할 엔드밀 최대값 (포켓 폭·깊이에 맞춰 자동 선정)
@@ -76,7 +99,7 @@ NEST_DEFAULTS = {
 
     "finger_notch_diameter": 20.0,  # 포켓 위로 나온 제품이 10mm 미만일 때만
     "bolt": None,
-    "max_bolt_pitch": 150.0,
+    "max_bolt_pitch": 50.0,     # 실제 지그 베이스 볼트 50mm 격자
     "dowel": True,
     "screw_standard": "ISO 4762",
 }
@@ -96,6 +119,10 @@ def nest_config(user=None):
     for key in ("clearance", "material", "load", "min_wall"):
         if cfg.get(key) is None:
             cfg[key] = preset[key]
+    if cfg.get("guide_material") is None:
+        cfg["guide_material"] = cfg["material"]
+    cfg["base_t"] = preset["base_t"]
+    cfg["assumed"] = list(preset.get("assumed", []))
     cfg["label"] = preset["label"]
     cfg["machining_note"] = preset["machining"]
     if cfg["pocket_mode"] not in ("auto", "guide", "rect", "exact"):
@@ -129,6 +156,14 @@ def hole(role, name, x, y, z, direction, kind, screw=None, diameter=None, depth=
                   start=(x, y, z))
     e.hole.update(extra)
     return e
+
+
+def snap_thickness(t):
+    """실제 지그 판 두께 단계 중 t 이상인 가장 얇은 값."""
+    for s in THICK_STEPS:
+        if s >= t - 1e-6:
+            return float(s)
+    return float(math.ceil(t))
 
 
 def decide_embed(lx, ly, lz, cfg):
@@ -175,7 +210,8 @@ def compute_nest_layout(bbox, cfg):
     reach = 0.0
     if mode == "guide":
         top = zmin
-        thick = float(cfg["plate_thickness"])
+        thick = float(cfg["plate_thickness"] or cfg["base_t"])
+        info["thick_reason"] = "평판: {} 기본 {:g}T".format(cfg["label"], thick)
         bottom = top - thick
         gh = min(float(cfg["guide_height"]), lz * 0.6)
         if gh < cfg["guide_height"]:
@@ -185,8 +221,9 @@ def compute_nest_layout(bbox, cfg):
             warnings.append("세워 놓는 제품이라 가이드 높이를 {:g}mm(높이의 30%)로 올렸습니다.".format(gh))
         info["depth"] = gh
         short = min(lx, ly)
-        gl = min(float(cfg["guide_length"]), max(5.0, 0.2 * max(lx, ly)))
-        gw = min(float(cfg["guide_width"]), max(5.0, 0.3 * short))
+        # 최소 8mm: M3 탭(실제 지그 가이드 최소 규격) 주변 살 2.5d 확보
+        gl = min(float(cfg["guide_length"]), max(GUIDE_MIN, 0.2 * max(lx, ly)))
+        gw = min(float(cfg["guide_width"]), max(GUIDE_MIN, 0.3 * short))
         if gl < cfg["guide_length"] or gw < cfg["guide_width"]:
             warnings.append("제품 크기에 맞춰 가이드를 {:g} x {:g}mm로 줄였습니다.".format(
                 round(gl, 1), round(gw, 1)))
@@ -215,11 +252,21 @@ def compute_nest_layout(bbox, cfg):
                     info["depth_reason"] += " (공구 ø{:g} 로는 L/D 초과: 롱넥 엔드밀/와이어컷/플레이트 적층 검토)".format(tool)
         info["tool"] = tool
         info["depth"] = depth
-        floor = float(cfg["floor_thickness"])
+        need = depth + float(cfg["floor_thickness"])
+        if cfg["plate_thickness"] and float(cfg["plate_thickness"]) >= need:
+            thick = float(cfg["plate_thickness"])
+            info["thick_reason"] = "직접 지정 {:g}T".format(thick)
+        else:
+            if cfg["plate_thickness"]:
+                warnings.append("지정 두께 {:g}T 가 포켓 깊이+바닥 {:.1f}mm 보다 얇아 두께 단계로 올립니다."
+                                .format(cfg["plate_thickness"], need))
+            thick = snap_thickness(max(need, cfg["base_t"]))
+            info["thick_reason"] = "포켓 {:.1f} + 바닥 최소 {:g} = {:.1f}, 공정 기본 {:g}T → 두께 단계 {:g}T".format(
+                depth, cfg["floor_thickness"], need, cfg["base_t"], thick)
+        floor = thick - depth
         info["floor"] = floor
         top = zmin + depth
         bottom = zmin - floor
-        thick = top - bottom
         reliefs = []
         if mode == "rect" and cfg["corner_relief"] == "dogbone":
             # 원이 포켓 모서리점을 정확히 지나면 NX 부울이 '두께 0 접촉'으로 실패하므로
@@ -314,7 +361,7 @@ def compute_nest_layout(bbox, cfg):
 
     # --- 플레이트 고정 볼트 구멍 (위에서 카운터보어) ---
     ed = edge_distance(bolt)
-    nx_, ny_ = bolt_count(pb[3] - pb[0], pb[4] - pb[1], cfg["max_bolt_pitch"])
+    nx_, ny_ = bolt_count(pb[3] - pb[0], pb[4] - pb[1], cfg["max_bolt_pitch"], ed)
     xs = _spread(pb[0] + ed, pb[3] - ed, nx_)
     ys = _spread(pb[1] + ed, pb[4] - ed, ny_)
     holes = [(x, y) for x in xs for y in ys if x in (xs[0], xs[-1]) or y in (ys[0], ys[-1])]
@@ -397,6 +444,11 @@ def review(res, cfg, holes, dowels):
         .format(bz, min(bx, by), info["slender"], rule))
     if mode == "rect":
         add(True, "묻힘 깊이", info["depth_reason"])
+    add(True, "판 두께", info["thick_reason"])
+    add(None if cfg["assumed"] else True, "재질",
+        "{} ({}){}".format(cfg["material"], cfg["label"],
+                           " [가정: {}]".format(", ".join(cfg["assumed"])) if cfg["assumed"] else
+                           " - 실제 지그 기준표"))
 
     # 1. 가공 방식
     if mode == "guide":
@@ -488,6 +540,8 @@ def review(res, cfg, holes, dowels):
     add(None, "재질 가공", cfg["machining_note"])
     if res.thick < 10 and "POM" in cfg["material"]:
         add(None, "판 휨", "POM 판 두께 {:.1f}mm: 10mm 미만은 가공 후 휨 가능성 큼".format(res.thick))
+    for a in ASSUMPTIONS:
+        add(None, "가정", a)
     return out
 
 

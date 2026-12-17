@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX 안착 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준) v0.4
+"""NX 안착 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준) v0.5
 
 실행: 도구 탭 > 저널 > 재생 → 이 파일 → 실행
   1) 제품 솔리드 바디 선택 (작업 파트 안)
@@ -50,6 +50,7 @@ LAYER = 50
 
 
 def main():
+    del NX_HOLE_LOG[:]
     session = NXOpen.Session.GetSession()
     uf = NXOpen.UF.UFSession.GetUFSession()
     ui = NXOpen.UI.GetUI()
@@ -127,7 +128,9 @@ def main():
     bom_path = output_path(work, "_NEST_BOM.csv")
     dfm_path = output_path(work, "_NEST_DFM.txt")
     last_path = os.path.join(ROOT, "output", "last_run.txt")
+    nx_holes = ["NX 구멍 {}: {}".format(n, t) for n, t in NX_HOLE_LOG]
     report = header_lines(res, cfg, how) + log + ["[주의] " + w for w in res.warnings] + [""] + \
+        ["=== NX 구멍 시리즈 값 ==="] + nx_holes + [""] + \
         ["=== CNC 가공성 검토 ==="] + dfm_lines(res)
     try:
         write_rows(bom_path, nest_bom_rows(res, cfg))
@@ -411,7 +414,7 @@ def make_hole_any(work, el, frame, plate, guides, log):
             # 플레이트: 바닥에서 카운터보어 간격 구멍 (관통)
             hole_feature(work, frame, plate, h["start"], h["direction"], "counterbore",
                          diameter=h["diameter"], cbore_d=h["cbore_d"], cbore_depth=h["cbore_depth"],
-                         through=True, name=el.name + "_PLATE")
+                         through=True, name=el.name + "_PLATE", screw=h.get("screw"))
             # 가이드: 바닥면에서 나사 구멍
             gb = guides.get(h.get("end_body"))
             if gb is not None:
@@ -438,15 +441,68 @@ def make_hole_any(work, el, frame, plate, guides, log):
             hole_feature(work, frame, plate, h["start"], h["direction"], h["kind"],
                          diameter=h["diameter"], cbore_d=h.get("cbore_d"),
                          cbore_depth=h.get("cbore_depth"), through=h["through"],
-                         depth=h.get("depth"), name=el.name)
+                         depth=h.get("depth"), name=el.name, screw=h.get("screw"))
     except Exception as ex:
         log.append("[주의] {}: 구멍 기능 생성 실패 → 원통으로 대신 생성 ({})".format(el.name, ex))
         make_cylinder(work, el, frame, plate)
 
 
+# NX 나사 간격 구멍의 표준/종류 문자열 후보 (NX 1980 에서 받아들여지는 것을 차례로 시험)
+SCREW_CANDIDATES = [(None, None), ("ISO", "Socket Head"), ("ISO", "Socket Head Cap Screw"),
+                    ("ISO", "General Screw Clearance"), ("Metric", "Socket Head"),
+                    ("ISO", "Hex Head")]
+FIT_CANDIDATES = ["Normal (H13)", "Normal"]
+NX_HOLE_LOG = []   # (이름, 표준, 종류, 관통, 카운터보어 지름, 깊이) 또는 대체 사유
+
+
+def _val(expr):
+    try:
+        return float(expr.Value)
+    except Exception:
+        return float(expr.RightHandSide)
+
+
+def screw_clearance(b, screw, want_hole, through, name):
+    """NX '나사 간격 구멍' + 카운터보어로 설정. NX 가 돌려준 관통 지름이 표 값과 맞으면 True.
+    (Master 결정: 관통·카운터보어 크기는 NX 구멍 시리즈 표준값을 따른다)"""
+    H = _hb()
+    try:
+        b.Type = H.Types.ScrewClearanceHole
+        b.ScrewClearanceHoleForm = H.HoleForms.Counterbored
+    except Exception as ex:
+        NX_HOLE_LOG.append((name, "나사 간격 구멍 설정 실패: {}".format(ex)))
+        return False
+    for std, typ in SCREW_CANDIDATES:
+        try:
+            if std:
+                b.ScrewStandard = std
+            if typ:
+                b.ScrewType = typ
+            b.ScrewSize = screw
+            for fit in FIT_CANDIDATES:
+                try:
+                    b.ScrewFitOption = fit
+                    break
+                except Exception:
+                    pass
+            d = _val(b.ScrewClearanceHoleDiameter)
+        except Exception:
+            continue
+        if want_hole is None or abs(d - float(want_hole)) <= 0.6:
+            if through:
+                _enum(b, "HoleDepthLimitOption", "HoleDepthLimitOptions", ["ThroughBody", "UntilNext"])
+            NX_HOLE_LOG.append((name, "{} {} {} {}: 관통 ø{:g}, 카운터보어 ø{:g} x {:g}".format(
+                b.ScrewStandard or "-", b.ScrewType or "-", screw, b.ScrewFitOption or "",
+                d, _val(b.ScrewClearanceCounterboreDiameter), _val(b.ScrewClearanceCounterboreDepth))))
+            return True
+    NX_HOLE_LOG.append((name, "NX 구멍 시리즈에서 {} 값을 못 받아 표 값(ø{:g})으로 일반 카운터보어 생성".format(
+        screw, want_hole or 0)))
+    return False
+
+
 def hole_feature(work, frame, target, start_local, direction, kind, diameter=None, cbore_d=None,
                  cbore_depth=None, through=True, depth=None, thread=None, thread_depth=None,
-                 tap_drill=None, name=None):
+                 tap_drill=None, name=None, screw=None):
     H = _hb()
     b = work.Features.CreateHolePackageBuilder(NXOpen.Features.HolePackage.Null)
     try:
@@ -476,6 +532,8 @@ def hole_feature(work, frame, target, start_local, direction, kind, diameter=Non
                 pass
             _expr(b, ["ThreadDepth"], thread_depth)
             _expr(b, ["ThreadedHoleDepth", "HoleDepth"], depth)
+        elif kind == "counterbore" and screw and screw_clearance(b, screw, diameter, through, name):
+            pass  # NX 구멍 시리즈(나사 간격 구멍) 표준값 사용
         else:
             _enum(b, "Type", "Types", ["GeneralHole"])
             if kind == "counterbore":
@@ -564,7 +622,7 @@ def header_lines(res, cfg, how):
     b = res.bbox
     plate = res.by_role("plate")[0]
     return [
-        "=== Nest Jig v0.4: {} ({} 모드) ===".format(cfg["label"], cfg["pocket_mode"]),
+        "=== Nest Jig v0.5: {} ({} 모드) ===".format(cfg["label"], cfg["pocket_mode"]),
         "안착 방향: {}".format(how),
         "제품 크기(지그 좌표): {:.2f} x {:.2f} x {:.2f}".format(b[3] - b[0], b[4] - b[1], b[5] - b[2]),
         "플레이트: {}  재질: {}".format(plate.spec(), cfg["material"]),

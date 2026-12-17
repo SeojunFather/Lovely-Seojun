@@ -19,7 +19,9 @@ def grades(res):
 
 def test_preset_fills_values():
     cfg = nest_config({"preset": "soldering"})
-    assert "Durostone" in cfg["material"]
+    assert cfg["material"] == "베이클라이트" and cfg["base_t"] == 20  # 실제 솔더 지그
+    assert nest_config({"preset": "laser"})["material"].startswith("A6061")
+    assert "재질" in nest_config({"preset": "tape"})["assumed"]
     assert cfg["clearance"] == PRESETS["soldering"]["clearance"]
     assert nest_config({"preset": "gono", "clearance": 0.01})["clearance"] == 0.01
 
@@ -81,8 +83,19 @@ def test_auto_embed_depth_by_slenderness():
     assert r.info["frac"] == 0.5
     # 좁은 포켓은 공구 L/D 한계로 깊이 제한
     r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), nest_config())
-    assert r.info["tool"] == 4 and r.info["depth"] == pytest.approx(11.0)
+    # 포켓 폭 5.9+0.4=6.3 → x0.8=5.04 → ø5, L/D 3 → 14mm
+    assert r.info["tool"] == 5 and r.info["depth"] == pytest.approx(14.0)
+    assert r.thick == 20.0  # 14 + 바닥 5 = 19 → 두께 단계 20T
     assert "NG" not in grades(r)
+
+
+def test_thickness_steps_and_presets():
+    from jig_designer.nest import snap_thickness
+    assert snap_thickness(19) == 20 and snap_thickness(6) == 6 and snap_thickness(21) == 22.5
+    g = compute_nest_layout(BBOX, nest_config({"preset": "laser"}))
+    assert g.thick == 6.0 and g.bolt["name"] == "M3"
+    h = compute_nest_layout(BBOX, nest_config({"preset": "heat_staking"}))
+    assert h.thick == 35.0
 
 
 def test_holes_are_hole_features():
@@ -94,14 +107,14 @@ def test_holes_are_hole_features():
 
 
 def test_bolt_selection_rules():
-    assert select_bolt(90, 80, 12)["name"] == "M4"
-    assert select_bolt(180, 120, 15)["name"] == "M5"
-    assert select_bolt(300, 200, 20)["name"] == "M6"
+    # 판 두께 기준 (실제 지그): ≤8T M3, ≤14T M5, 15T 이상 M6
+    assert select_bolt(200, 100, 6)["name"] == "M3"
+    assert select_bolt(90, 80, 12)["name"] == "M5"
+    assert select_bolt(180, 120, 15)["name"] == "M6"
     assert select_bolt(300, 200, 20, load="heavy")["name"] == "M8"
-    thin = select_bolt(300, 200, 9)        # M6 카운터보어 6.5 → 살 2.5 부족 → 하향
-    assert thin["name"] in ("M4", "M5")
+    assert select_bolt(60, 40, 20)["name"] == "M5"   # 짧은 변 40 < M6 카운터보어 11 x 4
     b = select_bolt(90, 80, 12)
-    assert b["length"] in (12, 15, 16) and b["reasons"]
+    assert b["length"] >= 12 and b["reasons"]
 
 
 def test_holes_inside_plate_and_walls():
