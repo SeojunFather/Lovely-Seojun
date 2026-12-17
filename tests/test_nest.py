@@ -53,11 +53,11 @@ def test_rect_mode_dogbone_uses_tool_diameter():
     rel = res.by_role("relief")
     t = res.info["tool"]
     assert len(rel) == 4 and all(e.diameter == t for e in rel)
-    # 릴리프 원이 포켓 코너를 지나야 함
+    # 릴리프 원이 포켓 코너를 0.1mm 넘게 덮어야 함 (NX 부울 접촉 오류 방지)
     px0, py0 = res.pocket[0], res.pocket[1]
     e = min(rel, key=lambda e: e.origin[0] + e.origin[1])
     d = ((e.origin[0] - px0) ** 2 + (e.origin[1] - py0) ** 2) ** 0.5
-    assert d == pytest.approx(t / 2.0)
+    assert d == pytest.approx(t / 2.0 - 0.1)
     assert "NG" not in grades(res)
 
 

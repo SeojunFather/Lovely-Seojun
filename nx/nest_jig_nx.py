@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX 안착 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준) v0.3
+"""NX 안착 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준) v0.4
 
 실행: 도구 탭 > 저널 > 재생 → 이 파일 → 실행
   1) 제품 솔리드 바디 선택 (작업 파트 안)
@@ -251,21 +251,44 @@ def product_bbox(uf, work, body, frame, log):
 # ---------------------------------------------------------------- 피처 생성
 
 def make_block(work, el, frame, target=None):
+    """블록 생성. 빼기는 블록 빌더의 BooleanOption 이 NX 1980 저널에서 무시되어
+    (별도 바디로 남음) 새 바디로 만든 뒤 부울 빼기 기능으로 뺀다."""
     b = work.Features.CreateBlockFeatureBuilder(NXOpen.Features.Feature.Null)
     try:
-        if target is None:
-            b.BooleanOption.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Create
-        else:
-            b.BooleanOption.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Subtract
-            b.BooleanOption.SetTargetBodies([target])
+        b.BooleanOption.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Create
         b.Type = NXOpen.Features.BlockFeatureBuilder.Types.OriginAndEdgeLengths
         if not frame.is_absolute():
             b.SetOrientation(NXOpen.Vector3d(*frame.x), NXOpen.Vector3d(*frame.y))
         dx, dy, dz = el.size
         b.SetOriginAndLengths(NXOpen.Point3d(*frame.to_abs(el.origin)), fmt(dx), fmt(dy), fmt(dz))
-        return b.CommitFeature()
+        feat = b.CommitFeature()
     finally:
         b.Destroy()
+    if target is None:
+        return feat
+    feat.SetName(el.name)
+    return subtract_bodies(work, target, feat.GetBodies())
+
+
+def subtract_bodies(work, target, tools, retain=False):
+    bb = work.Features.CreateBooleanBuilderUsingCollector(NXOpen.Features.BooleanFeature.Null)
+    try:
+        bb.Operation = NXOpen.Features.Feature.BooleanType.Subtract
+        try:
+            bb.Targets.Add(target)
+        except AttributeError:
+            bb.Target = target
+        coll = work.ScCollectors.CreateCollector()
+        try:
+            rule = work.ScRuleFactory.CreateRuleBodyDumb(list(tools), True)
+        except TypeError:
+            rule = work.ScRuleFactory.CreateRuleBodyDumb(list(tools))
+        coll.ReplaceRules([rule], False)
+        bb.ToolBodyCollector = coll
+        bb.RetainTool = retain
+        return bb.CommitFeature()
+    finally:
+        bb.Destroy()
 
 
 def make_cylinder(work, el, frame, target=None):
@@ -393,10 +416,15 @@ def make_hole_any(work, el, frame, plate, guides, log):
             gb = guides.get(h.get("end_body"))
             if gb is not None:
                 top = h["start"][2] + h["plate_t"]
-                hole_feature(work, frame, gb, (h["start"][0], h["start"][1], top), h["direction"],
-                             "threaded", thread=h["thread"], thread_depth=h["thread_depth"],
-                             depth=h["thread_depth"] + 1.0, tap_drill=h["tap_drill"],
-                             name=el.name + "_TAP")
+                try:
+                    hole_feature(work, frame, gb, (h["start"][0], h["start"][1], top), h["direction"],
+                                 "threaded", thread=h["thread"], thread_depth=h["thread_depth"],
+                                 depth=h["thread_depth"] + 1.0, tap_drill=h["tap_drill"],
+                                 name=el.name + "_TAP")
+                except Exception as ex:
+                    # 플레이트 쪽은 이미 구멍 기능으로 뚫림: 가이드 탭만 수동 작업으로 남김
+                    log.append("[주의] {}: 가이드 탭 {} 구멍 기능 실패 ({}) → 가이드에 수동으로 탭 구멍 추가 필요".format(
+                        el.name, h["thread"], ex))
         elif h["kind"] == "simple" and h.get("end_body"):
             hole_feature(work, frame, plate, h["start"], h["direction"], "simple",
                          diameter=h["diameter"], through=True, name=el.name + "_PLATE")
@@ -422,8 +450,15 @@ def hole_feature(work, frame, target, start_local, direction, kind, diameter=Non
     H = _hb()
     b = work.Features.CreateHolePackageBuilder(NXOpen.Features.HolePackage.Null)
     try:
+        # 저널로 만든 빌더는 공차가 0 이라 커밋 시 "공차 명세에는 세 개의 숫자가 필요합니다" 오류.
+        # 대화상자 기본값(0.01)을 넣어 준다. (NX 1980 에서 확인)
+        b.Tolerance = 0.01
         if kind == "threaded":
             _enum(b, "Type", "Types", ["ThreadedHole"])
+            try:
+                b.ThreadStandard = "Metric Coarse"
+            except Exception:
+                pass
             size = "{} x {}".format(*thread.split("x")) if "x" in thread else thread
             ok = False
             for cand in (size, thread, size.replace(" ", "")):
@@ -435,6 +470,10 @@ def hole_feature(work, frame, target, start_local, direction, kind, diameter=Non
                     pass
             if not ok:
                 raise ValueError("ThreadSize 설정 실패: " + thread)
+            try:
+                _enum(b, "ThreadLengthOption", "ThreadLengthOptions", ["Custom"])
+            except Exception:
+                pass
             _expr(b, ["ThreadDepth"], thread_depth)
             _expr(b, ["ThreadedHoleDepth", "HoleDepth"], depth)
         else:
@@ -462,25 +501,29 @@ def hole_feature(work, frame, target, start_local, direction, kind, diameter=Non
         rule = work.ScRuleFactory.CreateRuleCurveDumbFromPoints([pt])
         b.HolePosition.AddToSection([rule], pt, NXOpen.NXObject.Null, NXOpen.NXObject.Null,
                                     p_abs, NXOpen.Section.Mode.Create, False)
+        # NX 1980 HolePackageBuilder 에는 방향 속성이 없다: 구멍은 점이 놓인 면의
+        # 법선 반대(면 안쪽)로 뚫린다. 그래서 시작점을 항상 대상 바디의 면 위에 둔다.
         vec = tuple(c * direction for c in frame.z)
-        d = work.Directions.CreateDirection(p_abs, NXOpen.Vector3d(*vec),
-                                            NXOpen.SmartObject.UpdateOption.WithinModeling)
-        set_dir = False
-        for opt in ("HoleDirectionOption",):
-            if hasattr(b, opt):
-                for v in ("Vector", "AlongVector", "Specified"):
-                    E = getattr(H, "HoleDirectionOptions", None)
-                    if E is not None and hasattr(E, v):
-                        setattr(b, opt, getattr(E, v))
-                        break
         for prop in ("HoleDirection", "Direction"):
             if hasattr(b, prop):
-                setattr(b, prop, d)
-                set_dir = True
+                try:
+                    d = work.Directions.CreateDirection(p_abs, NXOpen.Vector3d(*vec),
+                                                        NXOpen.SmartObject.UpdateOption.WithinModeling)
+                    setattr(b, prop, d)
+                except Exception:
+                    pass
                 break
-        if not set_dir:
-            raise AttributeError("구멍 방향 속성 없음")
-        feat = b.CommitFeature()
+        before = set(f.Tag for f in work.Features)
+        try:
+            feat = b.CommitFeature()
+        except Exception:
+            # NX 1980 에서 나사 구멍은 기능이 만들어진 뒤 "메모리 접근 위반" 을 던지는
+            # 경우가 있음: 새 구멍 기능이 생겼으면 성공으로 본다.
+            new = [f for f in work.Features if f.Tag not in before
+                   and isinstance(f, NXOpen.Features.HolePackage)]
+            if not new:
+                raise
+            feat = new[-1]
         if name:
             try:
                 feat.SetName(name)
@@ -488,7 +531,10 @@ def hole_feature(work, frame, target, start_local, direction, kind, diameter=Non
                 pass
         return feat
     finally:
-        b.Destroy()
+        try:
+            b.Destroy()
+        except Exception:
+            pass
 
 
 def dump_hole_api(work):

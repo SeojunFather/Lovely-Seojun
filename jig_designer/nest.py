@@ -82,6 +82,9 @@ NEST_DEFAULTS = {
 }
 
 
+RELIEF_OVERCUT = 0.1  # 도그본 릴리프가 포켓 모서리를 넘어서는 양 (mm)
+
+
 def nest_config(user=None):
     cfg = copy.deepcopy(NEST_DEFAULTS)
     if user:
@@ -219,7 +222,9 @@ def compute_nest_layout(bbox, cfg):
         thick = top - bottom
         reliefs = []
         if mode == "rect" and cfg["corner_relief"] == "dogbone":
-            k = tool / 2.0 / math.sqrt(2.0)
+            # 원이 포켓 모서리점을 정확히 지나면 NX 부울이 '두께 0 접촉'으로 실패하므로
+            # 모서리를 0.1mm 넘게 덮도록 중심을 안쪽으로 당김 (가공상으로도 모서리 R 잔류 없음)
+            k = (tool / 2.0 - RELIEF_OVERCUT) / math.sqrt(2.0)
             for (cx, cy, sx, sy) in ((px0, py0, -1, -1), (px1, py0, 1, -1),
                                      (px1, py1, 1, 1), (px0, py1, -1, 1)):
                 reliefs.append((cx + sx * k, cy + sy * k))
