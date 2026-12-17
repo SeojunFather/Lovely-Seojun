@@ -249,7 +249,43 @@ def pocket_depth(lz, cfg, w=None):
     return d, why
 
 
-def compute_nest_layout(bbox, cfg):
+def _merge_boxes(boxes, gap):
+    """(x0, x1, y0, y1) 상자들 중 서로 겹치거나 gap 이내로 붙은 것을 하나로 합칩니다."""
+    out = [list(b) for b in boxes]
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(out)):
+            for j in range(i + 1, len(out)):
+                a, b = out[i], out[j]
+                if (a[0] - gap <= b[1] and b[0] - gap <= a[1] and
+                        a[2] - gap <= b[3] and b[2] - gap <= a[3]):
+                    out[i] = [min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3])]
+                    del out[j]
+                    changed = True
+                    break
+            if changed:
+                break
+    return [tuple(b) for b in sorted(out)]
+
+
+def silhouette_regions(sections, depth, gap=2.0):
+    """포켓 깊이 안에 들어가는 제품 단면들(높이별 영역 상자)을 위에서 본 영역으로 합칩니다.
+    sections: [(바닥에서 높이, [(x0, x1, y0, y1), ...]), ...] (지그 좌표)
+    gap: 이보다 얇은 벽은 남기지 않고 한 포켓으로 합침 (얇은 벽은 가공·강도 불리)"""
+    boxes = [b for dz, bs in sections if dz <= depth + 1e-6 for b in bs]
+    return _merge_boxes(boxes, gap) if boxes else []
+
+
+def contact_pads(sections, max_dz=0.2):
+    """제품 바닥(가장 낮은 단면)에서 실제로 닿는 영역들."""
+    low = [(dz, bs) for dz, bs in sections if dz <= max_dz]
+    if not low:
+        return []
+    return _merge_boxes(min(low)[1], 0.0)
+
+
+def compute_nest_layout(bbox, cfg, sections=None):
     xmin, ymin, zmin, xmax, ymax, zmax = [float(v) for v in bbox]
     lx, ly, lz = xmax - xmin, ymax - ymin, zmax - zmin
     if lx <= 0 or ly <= 0 or lz <= 0:
@@ -325,20 +361,45 @@ def compute_nest_layout(bbox, cfg):
         info["floor"] = floor
         top = zmin + depth
         bottom = zmin - floor
-        r = tool / 2.0
-        if style == "radius":
-            # 모서리 = 공구 R 그대로 (실제 지그 기본): 원 중심은 양 변에서 r 안쪽
-            info["corners"] = [(px0 + r, py0 + r), (px1 - r, py0 + r),
-                               (px1 - r, py1 - r), (px0 + r, py1 - r)]
-            # 각진 제품 모서리와 R 간섭 검사: 필요한 제품 모서리 R
-            need_r = (math.sqrt(2.0) * (r - c) - r) / (math.sqrt(2.0) - 1.0)
-            info["need_product_r"] = max(need_r, 0.0)
+        # 제품 윤곽(단면) 기준 포켓 영역: 깊이 안에서 위에서 본 영역마다 사각 포켓
+        regions = silhouette_regions(sections, depth, max(min_wall, 2.0)) if sections else []
+        info["regions"] = regions
+        if regions:
+            rects = [(b[0] - c, b[2] - c, b[1] + c, b[3] + c) for b in regions]
         else:
-            # ø2.2 모서리 릴리프 (Master 스케치): 중심은 모서리점에서 대각선 안쪽 1.1mm
-            k = RELIEF_CENTER / math.sqrt(2.0)
-            for (cx, cy, sx, sy) in ((px0, py0, 1, 1), (px1, py0, -1, 1),
-                                     (px1, py1, -1, -1), (px0, py1, 1, -1)):
-                info["reliefs"].append((cx + sx * k, cy + sy * k))
+            rects = [(px0, py0, px1, py1)]
+        pockets = []
+        for (q0, q1, q2, q3) in rects:
+            pw = min(q2 - q0, q3 - q1)
+            st = cfg["corner_style"]
+            if st == "auto":
+                st = "relief" if pw <= cfg["small_pocket"] else "radius"
+            tl = float(cfg["relief_diameter"]) if st == "relief" else pick_tool(pw, cfg)
+            rr = tl / 2.0
+            pk = {"rect": (q0, q1, q2, q3), "style": st, "tool": tl, "corners": [], "reliefs": []}
+            if st == "radius":
+                # 모서리 = 공구 R 그대로 (실제 지그 기본): 원 중심은 양 변에서 r 안쪽
+                pk["corners"] = [(q0 + rr, q1 + rr), (q2 - rr, q1 + rr), (q2 - rr, q3 - rr), (q0 + rr, q3 - rr)]
+            else:
+                # ø2.2 모서리 릴리프 (Master 스케치): 중심은 모서리점에서 대각선 안쪽 1.1mm
+                k = RELIEF_CENTER / math.sqrt(2.0)
+                for (cx, cy, sx, sy) in ((q0, q1, 1, 1), (q2, q1, -1, 1), (q2, q3, -1, -1), (q0, q3, 1, -1)):
+                    pk["reliefs"].append((cx + sx * k, cy + sy * k))
+            pockets.append(pk)
+        info["pockets"] = pockets
+        info["corner_style"] = pockets[0]["style"]
+        info["tool"] = tool = min(pk["tool"] for pk in pockets)
+        info["corners"] = [p for pk in pockets for p in pk["corners"]]
+        info["reliefs"] = [p for pk in pockets for p in pk["reliefs"]]
+        # 전체 포켓 범위 (벽 두께·판 크기 계산용)
+        px0, py0 = min(q[0] for q in rects), min(q[1] for q in rects)
+        px1, py1 = max(q[2] for q in rects), max(q[3] for q in rects)
+        r = tool / 2.0
+        if any(pk["style"] == "radius" for pk in pockets):
+            rr = max(pk["tool"] for pk in pockets if pk["style"] == "radius") / 2.0
+            # 각진 제품 모서리와 R 간섭 검사: 필요한 제품 모서리 R
+            need_r = (math.sqrt(2.0) * (rr - c) - rr) / (math.sqrt(2.0) - 1.0)
+            info["need_product_r"] = max(need_r, 0.0)
         fd = float(cfg["finger_notch_diameter"] or 0)
         notches = []
         if fd and depth >= lz - 1e-6:
@@ -421,29 +482,36 @@ def compute_nest_layout(bbox, cfg):
                                     dd, min(gh - 1.0, 2 * dd))))
     else:
         cut_h = (top - zmin) + 1.0
-        r = info["tool"] / 2.0
         note = "2.5D 포켓 깊이 {:.2f} (공차 {:g})".format(info["depth"], c)
-        if info["corner_style"] == "radius":
-            # 둥근 사각 포켓 = X 방향 블록 + Y 방향 블록 + 모서리 공구 R 원기둥 4개
-            els.append(Element("pocket", "POCKET_X", "block",
-                               origin=(px0, py0 + r, zmin), size=(px1 - px0, (py1 - py0) - 2 * r, cut_h),
-                               note=note, op="subtract"))
-            els.append(Element("pocket", "POCKET_Y", "block",
-                               origin=(px0 + r, py0, zmin), size=((px1 - px0) - 2 * r, py1 - py0, cut_h),
-                               note=note, op="subtract"))
-            for i, (x, y) in enumerate(info["corners"], 1):
-                els.append(Element("pocket", "CORNER_R_{}".format(i), "cylinder",
-                                   origin=(x, y, zmin), diameter=info["tool"], height=cut_h,
-                                   note="모서리 R{:g} (공구 ø{:g})".format(r, info["tool"]), op="subtract"))
-        else:
-            els.append(Element("pocket", "POCKET", "block",
-                               origin=(px0, py0, zmin), size=(px1 - px0, py1 - py0, cut_h),
-                               note=note, op="subtract"))
-            for i, (x, y) in enumerate(info["reliefs"], 1):
-                els.append(Element("relief", "CORNER_RELIEF_{}".format(i), "cylinder",
-                                   origin=(x, y, zmin), diameter=info["tool"], height=cut_h,
-                                   note="모서리 릴리프 ø{:g} (중심: 모서리에서 대각선 안쪽 {:g})".format(info["tool"], RELIEF_CENTER),
-                                   op="subtract"))
+        multi = len(info["pockets"]) > 1
+        ci = ri = 0
+        for n, pk in enumerate(info["pockets"], 1):
+            q0, q1, q2, q3 = pk["rect"]
+            sfx = "_{}".format(n) if multi else ""
+            rr = pk["tool"] / 2.0
+            if pk["style"] == "radius":
+                # 둥근 사각 포켓 = X 방향 블록 + Y 방향 블록 + 모서리 공구 R 원기둥 4개
+                els.append(Element("pocket", "POCKET_X" + sfx, "block",
+                                   origin=(q0, q1 + rr, zmin), size=(q2 - q0, (q3 - q1) - 2 * rr, cut_h),
+                                   note=note, op="subtract"))
+                els.append(Element("pocket", "POCKET_Y" + sfx, "block",
+                                   origin=(q0 + rr, q1, zmin), size=((q2 - q0) - 2 * rr, q3 - q1, cut_h),
+                                   note=note, op="subtract"))
+                for (x, y) in pk["corners"]:
+                    ci += 1
+                    els.append(Element("pocket", "CORNER_R_{}".format(ci), "cylinder",
+                                       origin=(x, y, zmin), diameter=pk["tool"], height=cut_h,
+                                       note="모서리 R{:g} (공구 ø{:g})".format(rr, pk["tool"]), op="subtract"))
+            else:
+                els.append(Element("pocket", "POCKET" + sfx, "block",
+                                   origin=(q0, q1, zmin), size=(q2 - q0, q3 - q1, cut_h),
+                                   note=note, op="subtract"))
+                for (x, y) in pk["reliefs"]:
+                    ri += 1
+                    els.append(Element("relief", "CORNER_RELIEF_{}".format(ri), "cylinder",
+                                       origin=(x, y, zmin), diameter=pk["tool"], height=cut_h,
+                                       note="모서리 릴리프 ø{:g} (중심: 모서리에서 대각선 안쪽 {:g})".format(
+                                           pk["tool"], RELIEF_CENTER), op="subtract"))
         for i, (x, y) in enumerate(info["notches"], 1):
             h = info["notch_depth"] + 1.0
             els.append(Element("notch", "FINGER_NOTCH_{}".format(i), "cylinder",
@@ -453,7 +521,29 @@ def compute_nest_layout(bbox, cfg):
 
     # --- 포켓 바닥 자석 (제품 바닥 아래) ---
     magnets = []
-    if mode == "rect" and cfg["magnet"]:
+    pads = contact_pads(sections) if sections else []
+    info["pads"] = pads
+    if mode == "rect" and cfg["magnet"] and pads:
+        md, mt = float(cfg["magnet_d"]), float(cfg["magnet_t"])
+        # 제품 바닥이 실제로 닿는 패드 중심에 자석. 패드가 자석보다 작으면 큰 패드부터, 가장 먼 2개
+        ok = sorted(pads, key=lambda b: -(b[1] - b[0]) * (b[3] - b[2]))
+        ok = [b for b in ok if min(b[1] - b[0], b[3] - b[2]) >= 0.6 * md] or ok[:1]
+        cs = [((b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0, b) for b in ok]
+        if len(cs) > 2:
+            best = max(((a, b) for ia, a in enumerate(cs) for b in cs[ia + 1:]),
+                       key=lambda ab: math.hypot(ab[0][0] - ab[1][0], ab[0][1] - ab[1][1]))
+            cs = list(best)
+        if info["floor"] >= mt + MAGNET_FLOOR - 1e-6:
+            for i, (x, y, b) in enumerate(cs, 1):
+                magnets.append((x, y))
+                els.append(hole("magnet", "MAGNET_{}".format(i), x, y, zmin, -1, "simple",
+                                diameter=md, depth=mt, through=False,
+                                note="자석 ø{:g}x{:g}T: 제품 바닥 접촉 패드 {:.1f}x{:.1f} 중심".format(
+                                    md, mt, b[1] - b[0], b[3] - b[2])))
+                if min(b[1] - b[0], b[3] - b[2]) < md:
+                    warnings.append("MAGNET_{}: 접촉 패드 {:.1f}x{:.1f} 가 자석 ø{:g} 보다 작아 자석 일부가 패드 밖입니다."
+                                    .format(i, b[1] - b[0], b[3] - b[2], md))
+    elif mode == "rect" and cfg["magnet"]:
         md, mt = float(cfg["magnet_d"]), float(cfg["magnet_t"])
         long_x = lx >= ly
         L, S = (lx, ly) if long_x else (ly, lx)
@@ -555,6 +645,19 @@ def review(res, cfg, holes, dowels):
 
     if cfg.get("product_material"):
         add(True, "제품", cfg["product_material"])
+    if mode == "rect" and info.get("regions") is not None and info.get("pockets"):
+        regs = info["regions"]
+        if not regs:
+            add(None, "포켓 윤곽", "제품 단면을 못 읽어 바운딩박스 사각으로 만듦")
+        else:
+            add(True, "포켓 윤곽", "포켓 깊이 {:.2f} 안의 제품 단면을 위에서 본 영역 {}곳 → {}".format(
+                info["depth"], len(regs),
+                "제품 바운딩박스와 같아 사각 포켓 1개" if len(regs) == 1 and
+                abs((regs[0][1] - regs[0][0]) - bx) < 0.05 and abs((regs[0][3] - regs[0][2]) - by) < 0.05
+                else "영역마다 사각 포켓 (2mm 미만 벽은 합침)"))
+        if info.get("pads"):
+            add(True, "바닥 접촉", "제품 바닥이 실제로 닿는 패드 {}곳: {}".format(
+                len(info["pads"]), ", ".join("{:.1f}x{:.1f}".format(b[1] - b[0], b[3] - b[2]) for b in info["pads"])))
     # 0. 묻힘 깊이 (공정별 실측 비율)
     if mode == "rect":
         add(None if "묻힘" in cfg["assumed"] else True, "묻힘 깊이",
@@ -692,7 +795,8 @@ def review(res, cfg, holes, dowels):
     if res.thick < 10 and "POM" in cfg["material"]:
         add(None, "판 휨", "POM 판 두께 {:.1f}mm: 10mm 미만은 가공 후 휨 가능성 큼".format(res.thick))
     if info.get("magnets"):
-        add(None, "가정", "자석 구멍 = 자석 지름 그대로 + 본드 고정, 자석 위치는 제품 바운딩박스 중심선 기준 (실제 바닥 접촉면 확인 필요)")
+        add(None, "가정", "자석 구멍 = 자석 지름 그대로 + 본드 고정" + (
+            "" if info.get("pads") else ", 자석 위치는 제품 바운딩박스 중심선 기준 (실제 바닥 접촉면 확인 필요)"))
     for a in ASSUMPTIONS:
         if not holes and ("볼트" in a or "다웰" in a or "카운터보어" in a):
             continue

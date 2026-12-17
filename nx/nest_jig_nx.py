@@ -37,7 +37,8 @@ if ROOT not in sys.path:
 for _m in [m for m in list(sys.modules) if m == "jig_designer" or m.startswith("jig_designer.")]:
     del sys.modules[_m]
 
-from jig_designer.nest import nest_config, compute_nest_layout, nest_bom_rows, dfm_lines  # noqa: E402
+from jig_designer.nest import (nest_config, compute_nest_layout, nest_bom_rows, dfm_lines,  # noqa: E402
+                               _merge_boxes)
 from jig_designer.bom import HEADER  # noqa: E402
 from jig_designer.fasteners import NX_SCREW_STANDARD  # noqa: E402
 from jig_designer.frame import Frame, local_bbox  # noqa: E402
@@ -80,6 +81,13 @@ def main():
 
     bbox = product_bbox(uf, work, product, frame, log)
     res = compute_nest_layout(bbox, cfg)
+    if res.info["mode"] == "rect":
+        # 제품 단면으로 실제 윤곽·바닥 접촉 패드를 읽어 포켓·자석 위치를 다시 계산
+        try:
+            sections = product_sections(session, uf, work, product, frame, bbox[2], res.info["depth"], log)
+            res = compute_nest_layout(bbox, cfg, sections)
+        except Exception as ex:
+            log.append("[주의] 제품 단면 읽기 실패 → 바운딩박스 사각 포켓: {}".format(ex))
 
     mark = session.SetUndoMark(NXOpen.Session.MarkVisibility.Visible, "Nest Jig")
 
@@ -217,6 +225,49 @@ def longest_edge_dir(face):
         if L > best:
             best, vec = L, d
     return vec
+
+
+def product_sections(session, uf, work, body, frame, zmin, depth, log):
+    """지그 좌표 높이별 제품 단면 → [(바닥에서 높이, [(x0, x1, y0, y1) 영역들])]"""
+    hs = [0.05]
+    h = 0.5
+    while h < depth + 1e-6:
+        hs.append(round(h, 3))
+        h += 0.5
+    if hs[-1] < depth - 0.05:
+        hs.append(round(depth - 0.05, 3))
+    out = []
+    for dz in hs:
+        zc = zmin + dz
+        org = tuple(c * zc for c in frame.z)
+        plane = work.Planes.CreatePlane(NXOpen.Point3d(*org), NXOpen.Vector3d(*frame.z),
+                                        NXOpen.SmartObject.UpdateOption.WithinModeling)
+        b = work.Features.CreateSectionCurveBuilder(NXOpen.Features.Feature.Null)
+        try:
+            b.ObjectsToSection.Add(body)
+            b.SectionPlanes.Add(plane)
+            b.Associative = False
+            b.Commit()
+            objs = list(b.GetCommittedObjects())
+        finally:
+            b.Destroy()
+        boxes = []
+        for o in objs:
+            try:
+                bb = ask_bbox(uf, o.Tag)
+                pts = [frame.to_local((x, y, z)) for x in (bb[0], bb[3]) for y in (bb[1], bb[4])
+                       for z in (bb[2], bb[5])]
+                boxes.append((min(p[0] for p in pts), max(p[0] for p in pts),
+                              min(p[1] for p in pts), max(p[1] for p in pts)))
+            except Exception:
+                pass
+        comps = _merge_boxes(boxes, 0.01)
+        out.append((dz, comps))
+        session.UpdateManager.AddObjectsToDeleteList(objs + [plane])
+        session.UpdateManager.DoUpdate(session.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible, "section"))
+    log.append("제품 단면 {}개 높이 (0.05 ~ {:.2f}mm) 읽음, 바닥 영역 {}곳".format(
+        len(out), hs[-1], len(out[0][1]) if out else 0))
+    return out
 
 
 def ask_bbox(uf, tag):

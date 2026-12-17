@@ -168,3 +168,17 @@ def test_magnet_and_chamfer_for_magnetic_product():
     assert len(mags) == 2 and all(e.hole["depth"] == 3.0 for e in mags)
     assert r.info["floor"] >= 3.0 + 2.0 - 1e-9
     assert not nest_config({"preset": "measure", "product_material": "SUS304"})["magnet"]
+
+
+def test_sections_give_regions_and_magnet_pads():
+    from jig_designer.nest import silhouette_regions, contact_pads
+    # 바닥 패드 2개(양 끝 다리) + 높이 6 에서 이어지는 선반 → 위에서 보면 하나
+    secs = [(0.05, [(0, 4, 0, 6), (14, 19, 0, 6)]), (3.0, [(0, 1.5, 0, 6), (17.5, 19, 0, 6)]),
+            (6.0, [(0.5, 18.5, 0.5, 5.9)])]
+    assert silhouette_regions(secs, 5.0) == [(0, 4, 0, 6), (14, 19, 0, 6)]
+    assert silhouette_regions(secs, 8.0) == [(0, 19, 0, 6)]
+    assert contact_pads(secs) == [(0, 4, 0, 6), (14, 19, 0, 6)]
+    cfg = nest_config({"preset": "measure", "product_material": "SUS630"})
+    r = compute_nest_layout((0, 0, 0, 19, 6, 30.6), cfg, secs)
+    xs = sorted(round(m[0], 2) for m in r.info["magnets"])
+    assert xs == [2.0, 16.5]  # 자석은 실제 바닥이 닿는 패드 중심
