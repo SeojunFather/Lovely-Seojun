@@ -24,7 +24,9 @@ BAKE = "베이클라이트: 초경 공구, 분진 집진, 모서리 깨짐 주�
 ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 포켓이 좁아지므로 공차에 반영."
 PRESETS = {
     "measure": {"label": "치수측정 지그", "material": "베이클라이트 (소형 블록은 아세탈)",
-                "base_t": 15, "clearance": 1.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE},
+                "base_t": 15, "clearance": 1.5, "embed": 0.3, "load": "light", "min_wall": 2.0, "machining": BAKE,
+                # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음. 0.3 은 가정 (확인 대기)
+                "assumed": ["묻힘"]},
     "cmm": {"label": "CMM·EOL 검사 지그", "material": "베이클라이트", "base_t": 30,
             "clearance": 1.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE, "assumed": ["간극", "묻힘"]},
     "laser": {"label": "Laser 가공 지그", "material": "A6061 + 아노다이징", "base_t": 6,
