@@ -24,8 +24,8 @@ BAKE = "베이클라이트: 초경 공구, 분진 집진, 모서리 깨짐 주�
 ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 포켓이 좁아지므로 공차에 반영."
 PRESETS = {
     "measure": {"label": "치수측정 지그", "material": "베이클라이트 (소형 블록은 아세탈)",
-                "base_t": 15, "clearance": 1.5, "embed": 0.3, "load": "light", "min_wall": 2.0, "machining": BAKE,
-                # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음. 0.3 은 가정 (확인 대기)
+                "base_t": 15, "clearance": 1.5, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": BAKE,
+                # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음 → 안 쓰러지는 최소 깊이
                 "assumed": ["묻힘"]},
     "cmm": {"label": "CMM·EOL 검사 지그", "material": "베이클라이트", "base_t": 30,
             "clearance": 1.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE, "assumed": ["간극", "묻힘"]},
@@ -129,7 +129,7 @@ def nest_config(user=None):
             cfg[key] = preset[key]
     if cfg.get("guide_material") is None:
         cfg["guide_material"] = cfg["material"]
-    if cfg.get("embed") is None:
+    if cfg.get("embed") in (None, ""):
         cfg["embed"] = preset["embed"]
     cfg["base_t"] = preset["base_t"]
     cfg["assumed"] = list(preset.get("assumed", []))
@@ -186,11 +186,36 @@ def pick_tool(width, cfg):
     return float(cfg["tool_by_width"][-1][1])
 
 
-def pocket_depth(lz, cfg):
+STABLE_SF = 1.5     # 쓰러짐 깊이 안전율 (가정)
+STABLE_MIN = 3.0    # 최소 안착 깊이 (가정)
+
+
+def stable_depth(w, lz, c):
+    """제품이 포켓 안에서 기울어 벽에 기대도 쓰러지지 않는 최소 깊이.
+    기울기 한계: 위쪽 벽에서 옆으로 움직일 수 있는 양 = 양쪽 간극 2c → tanθ ≈ 2c/d
+    쓰러짐: 무게중심이 바닥 모서리를 넘을 때 tanθ = (w/2)/(h/2) = w/h
+    → d > 2c·h/w, 안전율 STABLE_SF 적용"""
+    return max(STABLE_MIN, STABLE_SF * 2.0 * c * lz / w)
+
+
+def pocket_depth(lz, cfg, w=None):
     """공정별 묻힘 비율(실측) x 제품 높이. 비율 ≥ 1 이면 제품 위로 최대 full_embed_extra."""
     if cfg["pocket_depth"] is not None:
         d = float(cfg["pocket_depth"])
         return d, "직접 지정 {:g}mm".format(d)
+    if cfg["embed"] == "stable":
+        c = float(cfg["clearance"])
+        need = 2.0 * c * lz / w
+        d = stable_depth(w, lz, c)
+        why = ("{}: 여러 면을 재야 해서 안 쓰러지는 최소 깊이만 묻음. 간극 {:g} x 2 x 높이 {:.2f} / 바닥 짧은 변 {:.2f}"
+               " = {:.2f}mm 이상이면 기울어도 벽에 걸려 안 넘어짐, 안전율 {:g} → {:.2f}mm").format(
+                   cfg["label"], c, lz, w, need, STABLE_SF, d)
+        if d > lz:
+            d = lz
+            why += " → 제품 높이로 제한"
+        if d > lz / 2.0:
+            why += " [간극이 커서 절반 넘게 묻힘: 간극을 줄이면 더 얕아짐]"
+        return d, why
     e = float(cfg["embed"])
     d = lz * e
     why = "{} 실측 묻힘 비율 {:g} x 제품 높이 {:.2f} = {:.2f}mm".format(cfg["label"], e, lz, d)
@@ -242,7 +267,7 @@ def compute_nest_layout(bbox, cfg):
         info["guide_size"] = (gl, gw, gh)
     else:
         width = min(px1 - px0, py1 - py0)
-        depth, info["depth_reason"] = pocket_depth(lz, cfg)
+        depth, info["depth_reason"] = pocket_depth(lz, cfg, min(lx, ly))
         style = cfg["corner_style"]
         if style == "auto":
             style = "relief" if width <= cfg["small_pocket"] else "radius"
