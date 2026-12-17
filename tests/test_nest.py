@@ -65,7 +65,7 @@ def test_auto_is_rect_with_tool_radius_corners():
 
 
 def test_small_angular_pocket_uses_22_relief():
-    # 실측: 8.64 x 6.64 같은 소형 커넥터 포켓만 ø2.2 릴리프 (반지름 1.1 = 모서리 밖 1.1mm)
+    # Master 스케치: ø2.2 릴리프, 중심은 모서리점에서 대각선 안쪽 1.1 (원이 모서리점을 지남)
     res = compute_nest_layout((0, 0, 0, 8.24, 6.24, 3), nest_config({"preset": "laser"}))
     assert res.info["corner_style"] == "relief"
     rel = res.by_role("relief")
@@ -73,7 +73,8 @@ def test_small_angular_pocket_uses_22_relief():
     px0, py0 = res.pocket[:2]
     e = min(rel, key=lambda e: e.origin[0] + e.origin[1])
     d = ((e.origin[0] - px0) ** 2 + (e.origin[1] - py0) ** 2) ** 0.5
-    assert d == pytest.approx(0.0, abs=1e-9)
+    assert d == pytest.approx(1.1)
+    assert e.origin[0] > px0 and e.origin[1] > py0
 
 
 def test_exact_mode_is_flagged_ng():
@@ -152,7 +153,7 @@ def test_bom_and_report_and_svg():
 
 def test_measure_jig_has_no_mount_holes():
     # Master: 측정 지그는 유리판 위에 올려 측정 → 볼트·다웰 없음, 재질 투명 PC, 전부 묻지 않음
-    r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), nest_config({"preset": "measure", "clearance": 0.3}))
+    r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), nest_config({"preset": "measure"}))
     assert not [e for e in r.elements if getattr(e, "hole", None)]
     assert "PC" in nest_config({"preset": "measure"})["material"]
     assert r.info["depth"] < 30.6 / 2 and not r.by_role("notch")

@@ -26,9 +26,10 @@ ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 
 PRESETS = {
     # Master: 측정 지그는 유리판(정반) 위에 올려 측정 → 고정 구멍 없음, 재질 대부분 투명 PC
     "measure": {"label": "치수측정 지그", "material": "투명 PC", "mount": "none",
-                "base_t": 15, "clearance": 1.5, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": PC,
-                # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음 → 안 쓰러지는 최소 깊이
-                "assumed": ["묻힘"]},
+                "base_t": 15, "clearance": 0.05, "embed": "stable", "load": "light", "min_wall": 2.0, "machining": PC,
+                # Master: 측정 지그는 여러 면을 재야 해서 전부 묻지 않음 → 기울기만 잡는 깊이
+                # 간극 0.05: 실측 판 끼움 0.05 / 커넥터 최소 0.04 (Master: 0.3 은 너무 큼)
+                "assumed": ["묻힘", "간극"]},
     "cmm": {"label": "CMM·EOL 검사 지그", "material": "베이클라이트", "base_t": 30,
             "clearance": 1.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE, "assumed": ["간극", "묻힘"]},
     "laser": {"label": "Laser 가공 지그", "material": "A6061 + 아노다이징", "base_t": 6,
@@ -117,7 +118,9 @@ NEST_DEFAULTS = {
 }
 
 
-RELIEF_OVERCUT = 1.1  # 모서리 릴리프 원이 포켓 모서리점을 대각선으로 넘어서는 양 (Master 기준)
+# 모서리 릴리프 (Master 스케치): ø2.2 원, 중심은 포켓 안 45°(135°/225°) 대각선 위
+# 모서리점에서 1.1mm(= 반지름) → 원이 모서리점을 지나고, 양 변 밖으로 r(1-1/√2) 만큼 나감
+RELIEF_CENTER = 1.1
 
 
 def nest_config(user=None):
@@ -192,16 +195,15 @@ def pick_tool(width, cfg):
     return float(cfg["tool_by_width"][-1][1])
 
 
-STABLE_SF = 1.5     # 쓰러짐 깊이 안전율 (가정)
+MAX_TILT_DEG = 0.5  # 측정 지그 허용 기울기 (가정)
 STABLE_MIN = 3.0    # 최소 안착 깊이 (가정)
 
 
 def stable_depth(w, lz, c):
-    """제품이 포켓 안에서 기울어 벽에 기대도 쓰러지지 않는 최소 깊이.
-    기울기 한계: 위쪽 벽에서 옆으로 움직일 수 있는 양 = 양쪽 간극 2c → tanθ ≈ 2c/d
-    쓰러짐: 무게중심이 바닥 모서리를 넘을 때 tanθ = (w/2)/(h/2) = w/h
-    → d > 2c·h/w, 안전율 STABLE_SF 적용"""
-    return max(STABLE_MIN, STABLE_SF * 2.0 * c * lz / w)
+    """측정 지그 포켓 깊이: 제품이 포켓 안에서 기울 수 있는 각도로 정함.
+    양쪽 간극 2c 를 포켓 깊이 d 에서 벽이 잡아주므로 tanθ ≈ 2c / d
+    → d = 2c / tan(허용 기울기). 쓰러짐(tanθ = w/h)은 이보다 훨씬 큰 각이라 자동 만족."""
+    return max(STABLE_MIN, 2.0 * c / math.tan(math.radians(MAX_TILT_DEG)))
 
 
 def pocket_depth(lz, cfg, w=None):
@@ -211,11 +213,12 @@ def pocket_depth(lz, cfg, w=None):
         return d, "직접 지정 {:g}mm".format(d)
     if cfg["embed"] == "stable":
         c = float(cfg["clearance"])
-        need = 2.0 * c * lz / w
         d = stable_depth(w, lz, c)
-        why = ("{}: 여러 면을 재야 해서 안 쓰러지는 최소 깊이만 묻음. 간극 {:g} x 2 x 높이 {:.2f} / 바닥 짧은 변 {:.2f}"
-               " = {:.2f}mm 이상이면 기울어도 벽에 걸려 안 넘어짐, 안전율 {:g} → {:.2f}mm").format(
-                   cfg["label"], c, lz, w, need, STABLE_SF, d)
+        tilt = math.degrees(math.atan(2.0 * c / d))
+        why = ("{}: 여러 면을 재야 해서 기울기만 잡는 깊이로 묻음. 기울기 tanθ = 양쪽 간극 2x{:g} / 깊이 → "
+               "{:g}° 이하가 되는 깊이 {:.2f}mm (제품 위끝 흔들림 {:.2f}mm, 바닥 짧은 변 {:.2f} 기준 쓰러짐 각 {:.0f}°)").format(
+                   cfg["label"], c, MAX_TILT_DEG, d, lz * math.tan(math.radians(tilt)), w,
+                   math.degrees(math.atan(w / lz)))
         if d > lz:
             d = lz
             why += " → 제품 높이로 제한"
@@ -308,9 +311,8 @@ def compute_nest_layout(bbox, cfg):
             need_r = (math.sqrt(2.0) * (r - c) - r) / (math.sqrt(2.0) - 1.0)
             info["need_product_r"] = max(need_r, 0.0)
         else:
-            # ø2.2 모서리 릴리프 (Master 스케치): 중심은 포켓 안 45° 대각선,
-            # 원이 모서리점에서 대각선 방향으로 1.1mm 바깥까지 나감.
-            k = max(r - RELIEF_OVERCUT, 0.0) / math.sqrt(2.0)
+            # ø2.2 모서리 릴리프 (Master 스케치): 중심은 모서리점에서 대각선 안쪽 1.1mm
+            k = RELIEF_CENTER / math.sqrt(2.0)
             for (cx, cy, sx, sy) in ((px0, py0, 1, 1), (px1, py0, -1, 1),
                                      (px1, py1, -1, -1), (px0, py1, 1, -1)):
                 info["reliefs"].append((cx + sx * k, cy + sy * k))
@@ -330,7 +332,7 @@ def compute_nest_layout(bbox, cfg):
         reach = (fd / 2.0 + float(cfg["finger_notch_offset"])) if notches else 0.0
         if info["reliefs"]:
             # 릴리프 원이 포켓 변 밖으로 나간 양
-            reach = max(reach, r - max(r - RELIEF_OVERCUT, 0.0) / 2.0)
+            reach = max(reach, r - RELIEF_CENTER / math.sqrt(2.0))
 
     # --- 플레이트 고정 볼트 → 필요한 여유 ---
     margin = cfg["margin"]
@@ -417,7 +419,7 @@ def compute_nest_layout(bbox, cfg):
             for i, (x, y) in enumerate(info["reliefs"], 1):
                 els.append(Element("relief", "CORNER_RELIEF_{}".format(i), "cylinder",
                                    origin=(x, y, zmin), diameter=info["tool"], height=cut_h,
-                                   note="모서리 릴리프 ø{:g} (모서리 밖 {:g}mm)".format(info["tool"], RELIEF_OVERCUT),
+                                   note="모서리 릴리프 ø{:g} (중심: 모서리에서 대각선 안쪽 {:g})".format(info["tool"], RELIEF_CENTER),
                                    op="subtract"))
         for i, (x, y) in enumerate(info["notches"], 1):
             h = info["notch_depth"] + 1.0
@@ -552,8 +554,8 @@ def review(res, cfg, holes, dowels):
                 add(True, "모서리 간섭", "간극 {:g}가 커서 각진 제품 모서리도 R{:g}에 닿지 않음".format(c, tool_d / 2.0))
         else:
             add(True, "공구·모서리", "포켓 짧은 변 {:.2f}mm ≤ {:g}: 각진 소형 포켓 → ø{:g} 모서리 릴리프 4곳, "
-                "중심은 포켓 안 45° 대각선, 모서리 밖 {:g}mm (실측·Master 방식)".format(
-                    w, cfg["small_pocket"], tool_d, RELIEF_OVERCUT))
+                "중심은 모서리점에서 45° 대각선 안쪽 {:g}mm, 원이 모서리점을 지남 (Master 스케치)".format(
+                    w, cfg["small_pocket"], tool_d, RELIEF_CENTER))
     else:
         add(False, "가공 방식", "제품 3D 형상 그대로 빼기: 3축 엔드밀 가공 불가, 불필요 가공 많음 (비권장)")
 
@@ -644,7 +646,7 @@ def review(res, cfg, holes, dowels):
             continue
         add(None, "가정", a)
     if cfg["embed"] == "stable" and mode == "rect":
-        add(None, "가정", "쓰러짐 깊이 안전율 {:g}, 최소 깊이 {:g}mm".format(STABLE_SF, STABLE_MIN))
+        add(None, "가정", "측정 지그 허용 기울기 {:g}°, 최소 깊이 {:g}mm".format(MAX_TILT_DEG, STABLE_MIN))
     return out
 
 

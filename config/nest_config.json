@@ -3,7 +3,7 @@
   "preset": "measure",
   "pocket_mode": "auto",
   "_pocket_mode": "auto = rect (실제 지그 기본: 2.5D 포켓) / guide (평판+가이드, 직접 지정할 때만) / exact(비권장)",
-  "clearance": 0.3,
+  "clearance": null,
   "embed": null,
   "_embed": "포켓 깊이 / 제품 높이. null 이면 공정 값 (Laser 0.5, 벤딩 0.75, 솔더 1.0, Tape 1.4, 측정 0.3: 여러 면 측정이라 조금만 묻음)",
   "pocket_depth": null,
@@ -30,7 +30,6 @@
   "max_bolt_pitch": 50,
   "dowel": true,
   "screw_standard": "ISO 4762",
-  "_clearance": "null 이면 공정 값. 측정 지그 실측 1.5는 얇은 제품 기준이라, 키 큰 제품은 0.3으로 줄여야 얕게 묻어도 안 넘어짐",
   "product_material": "SUS630 MIM",
   "mount": null,
   "_mount": "null 이면 공정 값. bolt = 볼트+다웰 고정, none = 올려놓고 사용 (측정 지그: 유리판 위, 구멍 없음)"
