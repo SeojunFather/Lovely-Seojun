@@ -124,8 +124,19 @@ def compute_nest_layout(bbox, cfg):
         gh = min(float(cfg["guide_height"]), lz * 0.6)
         if gh < cfg["guide_height"]:
             warnings.append("제품이 얇아 가이드 높이를 {:g}mm로 줄였습니다.".format(round(gh, 3)))
+        # 세워서 놓는 제품(높이 > 바닥 짧은 변 x2)은 넘어지지 않게 가이드를 높이의 30%까지 올림
+        if lz > 2.0 * min(lx, ly) and gh < 0.3 * lz:
+            gh = round(0.3 * lz, 1)
+            warnings.append("세워 놓는 제품(높이 {:.1f} / 바닥 짧은 변 {:.1f})이라 넘어짐 방지를 위해 "
+                            "가이드 높이를 {:g}mm(높이의 30%)로 올렸습니다.".format(lz, min(lx, ly), gh))
         info["depth"] = gh
-        gl, gw = float(cfg["guide_length"]), float(cfg["guide_width"])
+        # 가이드 크기는 제품 크기에 맞춰 줄임 (작은 제품에 큰 블록이 겹치지 않게)
+        short = min(lx, ly)
+        gl = min(float(cfg["guide_length"]), max(5.0, 0.2 * max(lx, ly)))
+        gw = min(float(cfg["guide_width"]), max(5.0, 0.3 * short))
+        if gl < cfg["guide_length"] or gw < cfg["guide_width"]:
+            warnings.append("제품 크기에 맞춰 가이드를 {:g} x {:g}mm로 줄였습니다.".format(
+                round(gl, 1), round(gw, 1)))
         reach = c + gw
         guides = _guide_positions(xmin, ymin, xmax, ymax, c, gl, gw, cfg["guide_inset_ratio"])
         info["guides"] = guides
@@ -263,8 +274,11 @@ def _guide_positions(xmin, ymin, xmax, ymax, c, gl, gw, inset_ratio):
     out = []
     a = max(lx * inset_ratio, gl / 2.0)
     b = max(ly * inset_ratio, gl / 2.0)
+    # 같은 변의 두 가이드가 겹치면 1개로
+    two_x = (lx - 2 * a) >= gl + 2.0
+    two_y = (ly - 2 * b) >= gl + 2.0
     if lx >= ly:
-        xs = [xmin + a, xmax - a] if lx > 2 * gl else [(xmin + xmax) / 2.0]
+        xs = [xmin + a, xmax - a] if two_x else [(xmin + xmax) / 2.0]
         for x in xs:
             out.append((x - gl / 2.0, ymin - c - gw, gl, gw, "-Y"))
             out.append((x - gl / 2.0, ymax + c, gl, gw, "+Y"))
@@ -272,7 +286,7 @@ def _guide_positions(xmin, ymin, xmax, ymax, c, gl, gw, inset_ratio):
         out.append((xmin - c - gw, cy - gl / 2.0, gw, gl, "-X"))
         out.append((xmax + c, cy - gl / 2.0, gw, gl, "+X"))
     else:
-        ys = [ymin + b, ymax - b] if ly > 2 * gl else [(ymin + ymax) / 2.0]
+        ys = [ymin + b, ymax - b] if two_y else [(ymin + ymax) / 2.0]
         for y in ys:
             out.append((xmin - c - gw, y - gl / 2.0, gw, gl, "-X"))
             out.append((xmax + c, y - gl / 2.0, gw, gl, "+X"))
@@ -305,12 +319,21 @@ def review(res, cfg, holes, dowels):
         n = len(info["guides"])
         add(True, "가공 방식", "평판 + 가이드 블록 {}개: 플레이트는 윗면 정삭과 구멍 가공만, "
             "포켓 가공 없음 (제품 투영 면적 전체를 파내는 불필요 가공 제거)".format(n))
-        add(True, "위치결정", "긴 변 2점 + 짧은 변 1점 기준(3-2-1 평면 기준), 반대편 가이드로 "
-            "공차 {:g}mm 안에서 구속. 제품 바닥은 평판 윗면이 지지".format(c))
+        if n >= 6:
+            add(True, "위치결정", "긴 변 2점 + 짧은 변 1점 기준(3-2-1 평면 기준), 반대편 가이드로 "
+                "공차 {:g}mm 안에서 구속. 제품 바닥은 평판 윗면이 지지".format(c))
+        else:
+            add(None, "위치결정", "제품이 작아 변마다 가이드 1개씩({}개): 회전은 공차 범위에서만 "
+                "구속됩니다. 회전 정밀도가 중요하면 rect 모드를 검토하세요".format(n))
         add(None, "가이드 접촉", "가이드 위치는 바운딩박스 기준입니다. 제품에 컷아웃·라운드가 있으면 "
             "NX 실행 시 측정한 실제 간격을 확인하세요")
         gh = info["depth"]
         add(gh >= 2.0, "가이드 높이", "{:.2f}mm (제품 높이의 60% 이하, 2mm 이상 권장)".format(gh))
+        bx, by, bz = res.bbox[3] - res.bbox[0], res.bbox[4] - res.bbox[1], res.bbox[5] - res.bbox[2]
+        if bz > 2.0 * min(bx, by):
+            add(None, "안착 안정성", "높이 {:.1f} / 바닥 짧은 변 {:.1f} = {:.1f}배: 세워 놓는 자세라 "
+                "넘어짐·흔들림 주의. 더 넓은 면을 바닥으로 하는 방향도 검토하세요"
+                .format(bz, min(bx, by), bz / min(bx, by)))
         add(None, "가이드 블록", "6면 밀링 단순 블록, 제품 닿는 모서리 C0.5 투입 가이드 권장")
     elif mode == "rect":
         add(True, "가공 방식", "2.5D 사각 포켓 (수직벽·평바닥): 3축 평 엔드밀 가공 가능, 언더컷 없음")

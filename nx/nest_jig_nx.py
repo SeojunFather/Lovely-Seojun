@@ -5,8 +5,9 @@
   1) 제품 솔리드 바디 선택 (작업 파트 안)
   2) 안착 방향 정하기
        - 바닥에 닿을 평면을 클릭  → 그 면이 지그 바닥 쪽
-       - 취소(건너뛰기)           → 지금 화면 방향 사용
-                                    (화면 안쪽 = 바닥, 화면 오른쪽 = 지그 X)
+       - 취소(건너뛰기)           → 지금 화면 방향 사용, 질문 창에서
+                                    예 = 화면 아래쪽이 바닥 (정면/측면 뷰)
+                                    아니오 = 화면 안쪽이 바닥 (위에서 본 뷰)
   3) 결과
        guide 모드(기본): 평판 + 가이드 블록 6개 + 볼트/다웰 구멍 (포켓 가공 없음)
        rect  모드      : 2.5D 사각 포켓 + 도그본 릴리프 + 손가락 홈
@@ -44,7 +45,7 @@ CONFIG_PATH = os.path.join(ROOT, "config", "nest_config.json")
 SOLID_TYPE = 70
 SOLID_BODY_SUBTYPE = 0
 SOLID_FACE_SUBTYPE = 2
-COLORS = {"plate": 130, "guide": 186}
+COLORS = {"plate": 130, "guide": 36}
 LAYER = 50
 
 
@@ -117,11 +118,16 @@ def main():
 
     bom_path = output_path(work, "_NEST_BOM.csv")
     dfm_path = output_path(work, "_NEST_DFM.txt")
+    last_path = os.path.join(ROOT, "output", "last_run.txt")
     report = header_lines(res, cfg, how) + log + ["[주의] " + w for w in res.warnings] + [""] + \
         ["=== CNC 가공성 검토 ==="] + dfm_lines(res)
     try:
         write_rows(bom_path, nest_bom_rows(res, cfg))
         with io.open(dfm_path, "w", encoding="utf-8-sig") as f:
+            f.write("\n".join(report) + "\n")
+        if not os.path.isdir(os.path.dirname(last_path)):
+            os.makedirs(os.path.dirname(last_path))
+        with io.open(last_path, "w", encoding="utf-8-sig") as f:
             f.write("\n".join(report) + "\n")
         report.append("BOM: " + bom_path)
         report.append("가공성 검토: " + dfm_path)
@@ -154,10 +160,20 @@ def make_frame(uf, work, product, face, log):
         except Exception as ex:
             log.append("[주의] 바닥면 법선 계산 실패 → 화면 방향 사용: {}".format(ex))
     m = work.ModelingViews.WorkView.Matrix
-    zv = (m.Zx, m.Zy, m.Zz)   # 화면에서 사용자 쪽 = 지그 위
     xv = (m.Xx, m.Xy, m.Xz)   # 화면 오른쪽 = 지그 X
+    yv = (m.Yx, m.Yy, m.Yz)   # 화면 위쪽
+    zv = (m.Zx, m.Zy, m.Zz)   # 화면에서 사용자 쪽
+    ui = NXOpen.UI.GetUI()
+    ans = ui.NXMessageBox.Show(
+        "Nest Jig 안착 방향", NXOpen.NXMessageBox.DialogType.Question,
+        "지금 화면을 옆에서 본 모습으로 볼까요?\n\n"
+        "예: 화면 아래쪽이 바닥 (정면/측면 뷰에서 실행할 때)\n"
+        "아니오: 화면 안쪽이 바닥 (위에서 내려다본 뷰에서 실행할 때)")
+    if ans == 1:
+        frame = Frame.from_bottom_normal(tuple(-c for c in yv), hint_x=xv)
+        return frame, "현재 화면 기준 (화면 아래쪽 = 바닥)"
     frame = Frame.from_bottom_normal(tuple(-c for c in zv), hint_x=xv)
-    return frame, "현재 화면 방향 기준"
+    return frame, "현재 화면 기준 (화면 안쪽 = 바닥)"
 
 
 def face_normal(uf, face, body):
