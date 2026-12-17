@@ -5,8 +5,8 @@
 
 가공 전제 (3축 머시닝센터, 평 엔드밀)
   - 포켓은 2.5D: 수직벽 + 평평한 바닥 → 위에서 한 번에 깎이고 언더컷이 없음
-  - 내측 수직 코너는 공구 반경 R 이 남으므로 도그본 릴리프로 제품 모서리 간섭을 피함
-  - 포켓 깊이 ≤ 공구 지름 × L/D 한계 (일반 엔드밀 3D)
+  - 포켓 모서리는 공구 R 그대로 (실제 지그 기본). 각진 소형 포켓만 ø2.2 모서리 릴리프
+  - 깊이·간극·바닥 두께·공구는 Master 실제 지그 63종 포켓 측정값 기준
 """
 from __future__ import division
 
@@ -14,7 +14,7 @@ import copy
 import math
 
 from .fasteners import (select_bolt, select_guide_screw, bolt_count, edge_distance,
-                        dowel_for, thread_spec)
+                        dowel_for, thread_spec, EDGE_WALL)
 from .layout import Element, Layout
 
 # 공정별 기본값: Master 실제 지그 53종 분석(설계 기준표, 2026-12-17)
@@ -24,34 +24,34 @@ BAKE = "베이클라이트: 초경 공구, 분진 집진, 모서리 깨짐 주�
 ALU = "알루미늄 아노다이징: 아노다이징 두께(약 10~20㎛)만큼 포켓이 좁아지므로 공차에 반영."
 PRESETS = {
     "measure": {"label": "치수측정 지그", "material": "베이클라이트 (소형 블록은 아세탈)",
-                "base_t": 15, "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE},
+                "base_t": 15, "clearance": 1.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE},
     "cmm": {"label": "CMM·EOL 검사 지그", "material": "베이클라이트", "base_t": 30,
-            "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE},
+            "clearance": 1.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE, "assumed": ["간극", "묻힘"]},
     "laser": {"label": "Laser 가공 지그", "material": "A6061 + 아노다이징", "base_t": 6,
-              "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": ALU},
+              "clearance": 0.2, "embed": 0.5, "load": "medium", "min_wall": 2.0, "machining": ALU},
     "laser_weld": {"label": "Laser 용접 지그", "material": "A6061 + 아노다이징", "base_t": 15,
-                   "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": ALU},
+                   "clearance": 0.2, "embed": 0.5, "load": "medium", "min_wall": 2.0, "machining": ALU, "assumed": ["묻힘"]},
     "heat_staking": {"label": "열융착 지그", "material": "베이클라이트", "base_t": 35,
-                     "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": BAKE},
+                     "clearance": 0.2, "embed": 0.5, "load": "medium", "min_wall": 2.0, "machining": BAKE, "assumed": ["묻힘"]},
     "soldering": {"label": "Soldering 지그", "material": "베이클라이트", "base_t": 20,
-                  "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE},
+                  "clearance": 0.6, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE},
     "induction": {"label": "유도가열 접합 지그", "material": "A6061", "base_t": 10,
-                  "clearance": 0.2, "load": "medium", "min_wall": 1.5, "machining": ALU},
+                  "clearance": 0.2, "embed": 0.5, "load": "medium", "min_wall": 2.0, "machining": ALU, "assumed": ["묻힘"]},
     "tensile": {"label": "인장력 시험 지그", "material": "A6061", "base_t": 12,
-                "clearance": 0.2, "load": "heavy", "min_wall": 1.5, "machining": ALU},
-    "rf": {"label": "RF 검사 지그", "material": "베이클라이트", "base_t": 8, "clearance": 0.2,
-           "load": "light", "min_wall": 1.5, "machining": BAKE, "assumed": ["재질"]},
-    "bending": {"label": "벤딩·프레스 지그", "material": "A6061", "base_t": 20, "clearance": 0.2,
-                "load": "heavy", "min_wall": 1.5, "machining": ALU, "assumed": ["재질"]},
-    "tape": {"label": "Tape 조립 지그", "material": "베이클라이트", "base_t": 6, "clearance": 0.2,
-             "load": "light", "min_wall": 1.5, "machining": BAKE, "assumed": ["재질", "판 두께"]},
+                "clearance": 0.2, "embed": 0.5, "load": "heavy", "min_wall": 2.0, "machining": ALU, "assumed": ["묻힘"]},
+    "rf": {"label": "RF 검사 지그", "material": "베이클라이트", "base_t": 8, "clearance": 0.2, "embed": 0.5,
+           "load": "light", "min_wall": 2.0, "machining": BAKE, "assumed": ["재질", "묻힘"]},
+    "bending": {"label": "벤딩·프레스 지그", "material": "A6061", "base_t": 20, "clearance": 0.2, "embed": 0.75,
+                "load": "heavy", "min_wall": 2.0, "machining": ALU, "assumed": ["재질"]},
+    "tape": {"label": "Tape 조립 지그", "material": "베이클라이트", "base_t": 6, "clearance": 0.5, "embed": 1.4,
+             "load": "light", "min_wall": 2.0, "machining": BAKE, "assumed": ["재질", "판 두께"]},
     "sub_assembly": {"label": "부자재 조립 지그", "material": "베이클라이트", "base_t": 6,
-                     "clearance": 0.2, "load": "light", "min_wall": 1.5, "machining": BAKE,
-                     "assumed": ["재질", "판 두께"]},
+                     "clearance": 0.5, "embed": 1, "load": "light", "min_wall": 2.0, "machining": BAKE,
+                     "assumed": ["재질", "판 두께", "묻힘"]},
     "gono": {"label": "고노(Go/No-go) 지그", "material": "SKD11 (HRC58~60)", "base_t": 20,
-             "clearance": 0.02, "load": "light", "min_wall": 3.0,
+             "clearance": 0.05, "embed": 1, "load": "light", "min_wall": 3.0,
              "machining": "열처리 후 정삭 또는 와이어컷/연삭 마무리 필요.",
-             "assumed": ["재질", "판 두께", "공차"]},
+             "assumed": ["재질", "판 두께", "묻힘"]},
 }
 GUIDE_MIN = 8.0
 # 실제 지그에서 쓰는 판 두께 단계
@@ -60,8 +60,9 @@ THICK_STEPS = [6, 8, 10, 12, 15, 20, 22.5, 25, 30, 35]
 ASSUMPTIONS = [
     "볼트 중심~판 끝 = 카운터보어 반지름 + 1.5mm (실제 M3 4.0~5.4, M5 5~8 범위)",
     "다웰 핀 구멍 H7 리머, 핀 m6 (x_t 에 공차가 없어 일반값)",
-    "포켓 여유 편측 0.2mm (열융착 수정서: 0.2 더 키움)",
     "관통·카운터보어 = NX 구멍 시리즈 ISO 소켓헤드 Normal(H13) 값 (Master 결정)",
+    "완전 묻힘(비율 ≥ 1)일 때 제품 위로 추가 깊이는 최대 1mm (실측 비율은 얇은 FPCB 기준)",
+    "손가락 홈 중심은 포켓 벽 바깥 3mm (실측: 중심이 포켓 밖, 위치값 없음)",
 ]
 
 NEST_DEFAULTS = {
@@ -71,17 +72,18 @@ NEST_DEFAULTS = {
     "load": None,               # light / medium / heavy (볼트 크기 선정)
     "base_material": "steel",   # 지그를 고정하는 상대물 (나사 물림 길이 계산)
 
-    # auto : 제품 높이/바닥 짧은 변(세장비)으로 묻힘 깊이를 판단해서 guide 또는 rect 선택
-    # guide: 평판 + 가이드 블록 (포켓 없음)
-    # rect : 2.5D 사각 포켓 (깊이 = embed 비율 x 제품 높이)
+    # auto : rect 와 같음 (실제 지그 기본 = 사각 포켓)
+    # guide: 평판 + 가이드 블록 (포켓 없음, 직접 지정할 때만)
+    # rect : 2.5D 포켓, 깊이 = 공정별 묻힘 비율 x 제품 높이 (실측)
     # exact: 제품 형상 그대로 빼기 (비권장)
     "pocket_mode": "auto",
-    # 세장비 구간별 묻힘 비율: [상한, 비율]. 0 이면 묻지 않고 가이드
-    "embed_rules": [[1.5, 0.0], [3.0, 0.3333], [1e9, 0.5]],
-    "pocket_depth": None,       # 직접 지정(mm) 하면 embed_rules 무시
-    "floor_thickness": 5.0,     # 포켓 바닥 아래 최소 두께 (판 두께 단계로 올리면 더 두꺼워짐)
+    "embed": None,              # None 이면 공정 프리셋 묻힘 비율 (포켓 깊이 / 제품 높이)
+    "pocket_depth": None,       # 직접 지정(mm) 하면 묻힘 비율 무시
+    "full_embed_extra": 1.0,    # 비율 ≥ 1 일 때 제품 높이 위로 더 파는 최대값
+    "floor_thickness": 3.0,     # 포켓 바닥 최소 두께 (실측: 6T 판 최소 3)
     "plate_thickness": None,    # None 이면 공정 base_t, 포켓이 있으면 깊이+바닥을 두께 단계로 올림
     "margin": None,             # None 이면 볼트·벽두께로 자동 계산
+    "pocket_edge_min": 5.0,     # 포켓 ~ 판 끝 최소 (실측 5~12)
 
     "guide_height": 5.0,
     "guide_length": 15.0,
@@ -89,15 +91,19 @@ NEST_DEFAULTS = {
     "guide_inset_ratio": 0.2,
     "guide_material": None,     # None 이면 판과 같은 재질 (실제 지그: 가이드도 판 재질)
 
-    # CNC 조건
-    "tool_diameter": 12.0,      # 사용할 엔드밀 최대값 (포켓 폭·깊이에 맞춰 자동 선정)
-    "std_tools": [12, 10, 8, 6, 5, 4, 3, 2],
-    "min_tool_diameter": 3.0,   # 사내 보유 최소 엔드밀
-    "max_ld_ratio": 3.0,        # 일반 엔드밀 돌출 길이/지름 한계
+    # 포켓 공구: 포켓 짧은 변 기준 (실측 모서리 R: 소형 R2, 20~36 R3, 60~75 R4, 140 R5.84)
+    "tool_by_width": [[20, 4.0], [40, 6.0], [100, 8.0], [1e9, 12.0]],
+    "min_tool_diameter": 2.2,   # 실측 최소 공구 ø2.2
     "min_wall": None,
-    "corner_relief": "dogbone",
+    # auto: 포켓 짧은 변 ≤ small_pocket 이면 ø2.2 모서리 릴리프(각진 커넥터류), 아니면 공구 R
+    "corner_style": "auto",     # auto / radius / relief
+    "small_pocket": 12.0,
+    "relief_diameter": 2.2,
+    "chamfer": 0.5,             # 포켓 입구 모따기 (실측 0.3~1.0, 대부분 0.5)
 
-    "finger_notch_diameter": 20.0,  # 포켓 위로 나온 제품이 10mm 미만일 때만
+    "finger_notch_diameter": 20.0,  # 완전 묻힘일 때만 (실측 ø20~30)
+    "finger_notch_offset": 3.0,     # 홈 중심이 포켓 벽 바깥으로 나간 거리 (가정)
+    "finger_notch_extra": 3.0,      # 홈 깊이 = 포켓 + 3 (실측 3~5, 바닥이 남지 않으면 관통)
     "bolt": None,
     "max_bolt_pitch": 50.0,     # 실제 지그 베이스 볼트 50mm 격자
     "dowel": True,
@@ -121,10 +127,14 @@ def nest_config(user=None):
             cfg[key] = preset[key]
     if cfg.get("guide_material") is None:
         cfg["guide_material"] = cfg["material"]
+    if cfg.get("embed") is None:
+        cfg["embed"] = preset["embed"]
     cfg["base_t"] = preset["base_t"]
     cfg["assumed"] = list(preset.get("assumed", []))
     cfg["label"] = preset["label"]
     cfg["machining_note"] = preset["machining"]
+    if cfg["corner_style"] not in ("auto", "radius", "relief"):
+        raise ValueError("corner_style 는 auto / radius / relief 중 하나입니다.")
     if cfg["pocket_mode"] not in ("auto", "guide", "rect", "exact"):
         raise ValueError("pocket_mode 는 auto / guide / rect / exact 중 하나입니다.")
     return cfg
@@ -166,27 +176,26 @@ def snap_thickness(t):
     return float(math.ceil(t))
 
 
-def decide_embed(lx, ly, lz, cfg):
-    """세장비(높이 / 바닥 짧은 변)로 묻힘 비율을 정합니다."""
-    slender = lz / min(lx, ly)
-    frac = 0.0
-    for limit, f in cfg["embed_rules"]:
-        if slender <= limit:
-            frac = 1.0 / 3.0 if abs(f - 1.0 / 3.0) < 0.01 else f
-            break
-    return slender, frac
+def pick_tool(width, cfg):
+    """포켓 짧은 변으로 공구(=모서리 R) 선정. 실측: 소형 R2, 20~36 R3, 60~75 R4, 140 R5.84"""
+    for limit, d in cfg["tool_by_width"]:
+        if width < limit:
+            return float(min(d, width))
+    return float(cfg["tool_by_width"][-1][1])
 
 
-def pick_tool(width, depth, cfg):
-    """포켓 공구 선정.
-    1) 포켓 폭 x 0.8 이하인 표준 엔드밀만 후보 (설정 최대값 이하)
-    2) 그중 L/D 한계를 만족하는 가장 작은 공구 (도그본 릴리프가 작아짐)
-    3) 만족하는 공구가 없으면 후보 중 가장 큰 공구 (깊이를 줄이거나 롱넥 필요)"""
-    cands = sorted(t for t in cfg["std_tools"] if t <= min(cfg["tool_diameter"], 0.8 * width))
-    if not cands:
-        return min(cfg["std_tools"])
-    ok = [t for t in cands if (depth + 1.0) / t <= cfg["max_ld_ratio"]]
-    return ok[0] if ok else cands[-1]
+def pocket_depth(lz, cfg):
+    """공정별 묻힘 비율(실측) x 제품 높이. 비율 ≥ 1 이면 제품 위로 최대 full_embed_extra."""
+    if cfg["pocket_depth"] is not None:
+        d = float(cfg["pocket_depth"])
+        return d, "직접 지정 {:g}mm".format(d)
+    e = float(cfg["embed"])
+    d = lz * e
+    why = "{} 실측 묻힘 비율 {:g} x 제품 높이 {:.2f} = {:.2f}mm".format(cfg["label"], e, lz, d)
+    if e >= 1.0 and d > lz + cfg["full_embed_extra"]:
+        d = lz + float(cfg["full_embed_extra"])
+        why += " → 완전 묻힘, 제품 위 +{:g}mm 로 제한 = {:.2f}mm".format(cfg["full_embed_extra"], d)
+    return d, why
 
 
 def compute_nest_layout(bbox, cfg):
@@ -199,13 +208,12 @@ def compute_nest_layout(bbox, cfg):
     c = float(cfg["clearance"])
     min_wall = float(cfg["min_wall"])
     px0, py0, px1, py1 = xmin - c, ymin - c, xmax + c, ymax + c
-    slender, frac = decide_embed(lx, ly, lz, cfg)
     mode = cfg["pocket_mode"]
     if mode == "auto":
-        mode = "guide" if frac == 0 and cfg["pocket_depth"] is None else "rect"
-    info = {"mode": mode, "auto": cfg["pocket_mode"] == "auto", "slender": slender,
-            "frac": frac, "depth": 0.0, "notches": [], "fd": 0.0, "guides": [],
-            "tool": float(cfg["tool_diameter"]), "depth_reason": ""}
+        mode = "rect"
+    info = {"mode": mode, "auto": cfg["pocket_mode"] == "auto",
+            "depth": 0.0, "notches": [], "fd": 0.0, "guides": [], "reliefs": [],
+            "corners": [], "tool": 0.0, "corner_style": "", "depth_reason": ""}
 
     reach = 0.0
     if mode == "guide":
@@ -216,7 +224,7 @@ def compute_nest_layout(bbox, cfg):
         gh = min(float(cfg["guide_height"]), lz * 0.6)
         if gh < cfg["guide_height"]:
             warnings.append("제품이 얇아 가이드 높이를 {:g}mm로 줄였습니다.".format(round(gh, 3)))
-        if slender > 2.0 and gh < 0.3 * lz:
+        if lz / min(lx, ly) > 2.0 and gh < 0.3 * lz:
             gh = round(0.3 * lz, 1)
             warnings.append("세워 놓는 제품이라 가이드 높이를 {:g}mm(높이의 30%)로 올렸습니다.".format(gh))
         info["depth"] = gh
@@ -232,27 +240,18 @@ def compute_nest_layout(bbox, cfg):
         info["guide_size"] = (gl, gw, gh)
     else:
         width = min(px1 - px0, py1 - py0)
-        if cfg["pocket_depth"] is not None:
-            depth = float(cfg["pocket_depth"])
-            info["depth_reason"] = "직접 지정 {:g}mm".format(depth)
-            tool = pick_tool(width, depth, cfg)
-        else:
-            f = frac if frac > 0 else 1.0 / 3.0
-            depth = lz * f
-            info["depth_reason"] = "세장비 {:.1f} → 제품 높이의 {} 묻힘 ({:.1f}mm)".format(
-                slender, "1/2" if f >= 0.49 else "1/3", depth)
-            tool = pick_tool(width, depth, cfg)
-            ld_lim = tool * cfg["max_ld_ratio"] - 1.0
-            if depth > ld_lim:
-                if ld_lim >= lz / 3.0:
-                    info["depth_reason"] += " → 포켓 폭 {:.1f}에 들어가는 공구 ø{:g}의 L/D {:g} 한계로 {:.1f}mm".format(
-                        width, tool, cfg["max_ld_ratio"], ld_lim)
-                    depth = ld_lim
-                else:
-                    info["depth_reason"] += " (공구 ø{:g} 로는 L/D 초과: 롱넥 엔드밀/와이어컷/플레이트 적층 검토)".format(tool)
+        depth, info["depth_reason"] = pocket_depth(lz, cfg)
+        style = cfg["corner_style"]
+        if style == "auto":
+            style = "relief" if width <= cfg["small_pocket"] else "radius"
+        info["corner_style"] = style
+        tool = pick_tool(width, cfg)
+        if style == "relief":
+            tool = float(cfg["relief_diameter"])
         info["tool"] = tool
         info["depth"] = depth
-        need = depth + float(cfg["floor_thickness"])
+        fl = float(cfg["floor_thickness"])
+        need = depth + fl
         if cfg["plate_thickness"] and float(cfg["plate_thickness"]) >= need:
             thick = float(cfg["plate_thickness"])
             info["thick_reason"] = "직접 지정 {:g}T".format(thick)
@@ -261,30 +260,44 @@ def compute_nest_layout(bbox, cfg):
                 warnings.append("지정 두께 {:g}T 가 포켓 깊이+바닥 {:.1f}mm 보다 얇아 두께 단계로 올립니다."
                                 .format(cfg["plate_thickness"], need))
             thick = snap_thickness(max(need, cfg["base_t"]))
-            info["thick_reason"] = "포켓 {:.1f} + 바닥 최소 {:g} = {:.1f}, 공정 기본 {:g}T → 두께 단계 {:g}T".format(
-                depth, cfg["floor_thickness"], need, cfg["base_t"], thick)
+            info["thick_reason"] = "포켓 {:.2f} + 바닥 최소 {:g} = {:.2f}, 공정 기본 {:g}T → 두께 단계 {:g}T".format(
+                depth, fl, need, cfg["base_t"], thick)
         floor = thick - depth
         info["floor"] = floor
         top = zmin + depth
         bottom = zmin - floor
-        reliefs = []
-        if mode == "rect" and cfg["corner_relief"] == "dogbone":
-            # 모서리 릴리프 (Master 설계 방식, 2026-12-17 스케치): 원 중심은 포켓 안쪽
-            # 45° 대각선 위, 원이 모서리점에서 대각선 방향으로 1.1mm 바깥까지 나감.
-            # 중심이 포켓 안이라 같은 공구로 그대로 내려가 깎을 수 있음.
-            k = max(tool / 2.0 - RELIEF_OVERCUT, 0.2) / math.sqrt(2.0)
+        r = tool / 2.0
+        if style == "radius":
+            # 모서리 = 공구 R 그대로 (실제 지그 기본): 원 중심은 양 변에서 r 안쪽
+            info["corners"] = [(px0 + r, py0 + r), (px1 - r, py0 + r),
+                               (px1 - r, py1 - r), (px0 + r, py1 - r)]
+            # 각진 제품 모서리와 R 간섭 검사: 필요한 제품 모서리 R
+            need_r = (math.sqrt(2.0) * (r - c) - r) / (math.sqrt(2.0) - 1.0)
+            info["need_product_r"] = max(need_r, 0.0)
+        else:
+            # ø2.2 모서리 릴리프 (Master 스케치): 중심은 포켓 안 45° 대각선,
+            # 원이 모서리점에서 대각선 방향으로 1.1mm 바깥까지 나감.
+            k = max(r - RELIEF_OVERCUT, 0.0) / math.sqrt(2.0)
             for (cx, cy, sx, sy) in ((px0, py0, 1, 1), (px1, py0, -1, 1),
                                      (px1, py1, -1, -1), (px0, py1, 1, -1)):
-                reliefs.append((cx + sx * k, cy + sy * k))
-        info["reliefs"] = reliefs
+                info["reliefs"].append((cx + sx * k, cy + sy * k))
         fd = float(cfg["finger_notch_diameter"] or 0)
         notches = []
-        if fd and (lz - depth) < 10.0:
-            fd = max(fd, tool)
+        if fd and depth >= lz - 1e-6:
+            off = float(cfg["finger_notch_offset"])
             cx, cy = (xmin + xmax) / 2.0, (ymin + ymax) / 2.0
-            notches = [(cx, py0), (cx, py1)] if lx >= ly else [(px0, cy), (px1, cy)]
+            if lx >= ly:
+                notches = [(cx, py0 - off), (cx, py1 + off)]
+            else:
+                notches = [(px0 - off, cy), (px1 + off, cy)]
         info["notches"], info["fd"] = notches, fd
-        reach = max(fd / 2.0 if notches else 0.0, tool if reliefs else 0.0)
+        nd = depth + float(cfg["finger_notch_extra"])
+        info["notch_through"] = nd > thick - 1.0
+        info["notch_depth"] = thick if info["notch_through"] else nd
+        reach = (fd / 2.0 + float(cfg["finger_notch_offset"])) if notches else 0.0
+        if info["reliefs"]:
+            # 릴리프 원이 포켓 변 밖으로 나간 양
+            reach = max(reach, r - max(r - RELIEF_OVERCUT, 0.0) / 2.0)
 
     # --- 플레이트 고정 볼트 → 필요한 여유 ---
     margin = cfg["margin"]
@@ -294,7 +307,8 @@ def compute_nest_layout(bbox, cfg):
         plx, ply = (px1 - px0) + 2 * guess, (py1 - py0) + 2 * guess
         bolt = select_bolt(plx, ply, thick, cfg["load"], cfg["base_material"], cfg["bolt"])
         ed = edge_distance(bolt)
-        need = max(reach + min_wall + bolt["cbore_d"] / 2.0 + ed + 0.5, 2.0 * ed)
+        need = max(reach + min_wall + bolt["cbore_d"] / 2.0 + ed + 0.5, 2.0 * ed,
+                   reach + float(cfg["pocket_edge_min"]))
         if cfg["margin"] is not None:
             if margin < need:
                 warnings.append("margin {:g}mm 가 볼트/벽두께 기준 {:.1f}mm 보다 작습니다."
@@ -347,18 +361,35 @@ def compute_nest_layout(bbox, cfg):
                                     dd, min(gh - 1.0, 2 * dd))))
     else:
         cut_h = (top - zmin) + 1.0
-        els.append(Element("pocket", "POCKET", "block",
-                           origin=(px0, py0, zmin), size=(px1 - px0, py1 - py0, cut_h),
-                           note="2.5D 포켓 깊이 {:.2f} (공차 {:g})".format(info["depth"], c),
-                           op="subtract"))
-        for i, (x, y) in enumerate(info["reliefs"], 1):
-            els.append(Element("relief", "CORNER_RELIEF_{}".format(i), "cylinder",
-                               origin=(x, y, zmin), diameter=info["tool"], height=cut_h,
-                               note="도그본 릴리프 (공구 ø{:g})".format(info["tool"]), op="subtract"))
+        r = info["tool"] / 2.0
+        note = "2.5D 포켓 깊이 {:.2f} (공차 {:g})".format(info["depth"], c)
+        if info["corner_style"] == "radius":
+            # 둥근 사각 포켓 = X 방향 블록 + Y 방향 블록 + 모서리 공구 R 원기둥 4개
+            els.append(Element("pocket", "POCKET_X", "block",
+                               origin=(px0, py0 + r, zmin), size=(px1 - px0, (py1 - py0) - 2 * r, cut_h),
+                               note=note, op="subtract"))
+            els.append(Element("pocket", "POCKET_Y", "block",
+                               origin=(px0 + r, py0, zmin), size=((px1 - px0) - 2 * r, py1 - py0, cut_h),
+                               note=note, op="subtract"))
+            for i, (x, y) in enumerate(info["corners"], 1):
+                els.append(Element("pocket", "CORNER_R_{}".format(i), "cylinder",
+                                   origin=(x, y, zmin), diameter=info["tool"], height=cut_h,
+                                   note="모서리 R{:g} (공구 ø{:g})".format(r, info["tool"]), op="subtract"))
+        else:
+            els.append(Element("pocket", "POCKET", "block",
+                               origin=(px0, py0, zmin), size=(px1 - px0, py1 - py0, cut_h),
+                               note=note, op="subtract"))
+            for i, (x, y) in enumerate(info["reliefs"], 1):
+                els.append(Element("relief", "CORNER_RELIEF_{}".format(i), "cylinder",
+                                   origin=(x, y, zmin), diameter=info["tool"], height=cut_h,
+                                   note="모서리 릴리프 ø{:g} (모서리 밖 {:g}mm)".format(info["tool"], RELIEF_OVERCUT),
+                                   op="subtract"))
         for i, (x, y) in enumerate(info["notches"], 1):
+            h = info["notch_depth"] + 1.0
             els.append(Element("notch", "FINGER_NOTCH_{}".format(i), "cylinder",
-                               origin=(x, y, zmin), diameter=info["fd"], height=cut_h,
-                               note="손가락 홈", op="subtract"))
+                               origin=(x, y, top - info["notch_depth"] - (1.0 if info["notch_through"] else 0.0)),
+                               diameter=info["fd"], height=h + (1.0 if info["notch_through"] else 0.0),
+                               note="손가락 홈 ø{:g}".format(info["fd"]), op="subtract"))
 
     # --- 플레이트 고정 볼트 구멍 (위에서 카운터보어) ---
     ed = edge_distance(bolt)
@@ -438,13 +469,10 @@ def review(res, cfg, holes, dowels):
     def add(ok, item, text):
         out.append(("OK" if ok is True else ("주의" if ok is None else "NG"), item, text))
 
-    # 0. 묻힘 깊이 판단
-    rule = ", ".join("≤{:g}: {}".format(l, "가이드" if f == 0 else ("1/3" if f < 0.4 else "1/2"))
-                     for l, f in cfg["embed_rules"] if l < 1e8)
-    add(True, "묻힘 판단", "세장비(높이 {:.1f} / 바닥 짧은 변 {:.1f}) = {:.2f}  [기준 {}, 초과: 1/2]"
-        .format(bz, min(bx, by), info["slender"], rule))
+    # 0. 묻힘 깊이 (공정별 실측 비율)
     if mode == "rect":
-        add(True, "묻힘 깊이", info["depth_reason"])
+        add(None if "묻힘" in cfg["assumed"] else True, "묻힘 깊이",
+            info["depth_reason"] + (" [가정: 이 공정 실측 없음]" if "묻힘" in cfg["assumed"] else " (실측)"))
     add(True, "판 두께", info["thick_reason"])
     add(None if cfg["assumed"] else True, "재질",
         "{} ({}){}".format(cfg["material"], cfg["label"],
@@ -473,27 +501,45 @@ def review(res, cfg, holes, dowels):
     elif mode == "rect":
         add(True, "가공 방식", "2.5D 사각 포켓 (수직벽·평바닥): 3축 평 엔드밀, 언더컷 없음. "
             "가공 범위는 제품 바닥 투영 면적 + 공차뿐")
-        add(True, "공구 선정", "포켓 폭 {:.2f}mm x 0.8 이하 표준 엔드밀 → ø{:g}".format(
-            min(res.pocket[2] - res.pocket[0], res.pocket[3] - res.pocket[1]), tool_d))
-        add(True, "내측 코너", "모서리 릴리프 ø{:g} 4곳: 중심은 포켓 안 45° 대각선, 모서리 밖 1.1mm까지 (공구 R{:g} 잔류 없음, Master 방식)"
-            .format(tool_d, tool_d / 2.0))
+        w = min(res.pocket[2] - res.pocket[0], res.pocket[3] - res.pocket[1])
+        if info["corner_style"] == "radius":
+            add(True, "공구·모서리", "포켓 짧은 변 {:.2f}mm → ø{:g} 엔드밀, 모서리 R{:g} 그대로 "
+                "(실측: 소형 R2, 20~36 R3, 60~75 R4, 140 R5.84)".format(w, tool_d, tool_d / 2.0))
+            nr = info.get("need_product_r", 0.0)
+            if nr > 0:
+                add(None, "모서리 간섭", "포켓 R{:g}, 간극 {:g}: 제품 모서리가 R{:.1f} 이상이어야 닿지 않음. "
+                    "각진 제품이면 corner_style=relief (ø2.2 릴리프)".format(tool_d / 2.0, c, nr))
+            else:
+                add(True, "모서리 간섭", "간극 {:g}가 커서 각진 제품 모서리도 R{:g}에 닿지 않음".format(c, tool_d / 2.0))
+        else:
+            add(True, "공구·모서리", "포켓 짧은 변 {:.2f}mm ≤ {:g}: 각진 소형 포켓 → ø{:g} 모서리 릴리프 4곳, "
+                "중심은 포켓 안 45° 대각선, 모서리 밖 {:g}mm (실측·Master 방식)".format(
+                    w, cfg["small_pocket"], tool_d, RELIEF_OVERCUT))
     else:
         add(False, "가공 방식", "제품 3D 형상 그대로 빼기: 3축 엔드밀 가공 불가, 불필요 가공 많음 (비권장)")
 
     if mode != "guide":
-        depth = info["depth"]
-        ld = (depth + 1.0) / tool_d
-        add(ld <= cfg["max_ld_ratio"] + 1e-6, "포켓 깊이/공구",
-            "깊이 {:.2f}mm / ø{:g} = L/D {:.1f} (한계 {:g})".format(depth, tool_d, ld, cfg["max_ld_ratio"]))
-        add(info["floor"] >= max(5.0, min_wall), "포켓 바닥 두께",
-            "{:g}mm (권장 ≥ {:g})".format(info["floor"], max(5.0, min_wall)))
+        fl = cfg["floor_thickness"]
+        add(info["floor"] >= fl - 1e-6, "포켓 바닥 두께",
+            "{:.2f}mm (실측 최소: 6T 판 3, 7~10T 2.0 → 기준 ≥ {:g})".format(info["floor"], fl))
+        if info["depth"] > 3.0 * tool_d:
+            add(None, "깊이/공구", "포켓 깊이 {:.1f}mm 가 ø{:g} 공구 지름의 {:.1f}배: 실측 자료에 깊이 한계가 없어 "
+                "형상은 그대로 두었음. 공구 돌출 길이 확인 필요".format(info["depth"], tool_d, info["depth"] / tool_d))
         if info["notches"]:
-            add(True, "손가락 홈", "ø{:g}: 포켓 위로 나온 높이가 10mm 미만이라 추가".format(info["fd"]))
+            add(True, "손가락 홈", "ø{:g} 2곳: 제품이 완전히 묻혀서 추가. 중심은 포켓 벽 밖 {:g}mm, "
+                "깊이 {}".format(info["fd"], cfg["finger_notch_offset"],
+                               "관통 (바닥이 1mm 미만으로 남아서)" if info["notch_through"]
+                               else "포켓+{:g} = {:.2f}mm".format(cfg["finger_notch_extra"], info["notch_depth"])))
         else:
-            add(True, "손가락 홈", "없음: 포켓 위로 {:.1f}mm 나와서 잡기 충분".format(bz - depth))
+            add(True, "손가락 홈", "없음: 제품이 포켓 위로 {:.2f}mm 나와 잡을 수 있음".format(bz - info["depth"]))
+        pb = res.by_role("plate")[0].bounds()
+        edge = min(res.pocket[0] - pb[0], pb[3] - res.pocket[2], res.pocket[1] - pb[1], pb[4] - res.pocket[3])
+        add(edge >= cfg["pocket_edge_min"] - 1e-6, "포켓~판 끝",
+            "{:.1f}mm (실측 5~12, 기준 ≥ {:g})".format(edge, cfg["pocket_edge_min"]))
 
-    add(tool_d >= cfg["min_tool_diameter"], "공구 지름",
-        "ø{:g}, 사내 최소 ø{:g}".format(tool_d, cfg["min_tool_diameter"]))
+    if mode == "rect":
+        add(tool_d >= cfg["min_tool_diameter"], "공구 지름",
+            "ø{:g}, 실측 최소 ø{:g}".format(tool_d, cfg["min_tool_diameter"]))
 
     # 최소 벽두께
     plate = res.by_role("plate")[0].bounds()
@@ -503,6 +549,7 @@ def review(res, cfg, holes, dowels):
     others = [e for e in res.elements if e.role in ("relief", "notch")]
     others += [e for e in res.elements if e.name.startswith(("GUIDE_SCREW_", "GUIDE_DOWEL_"))]
     worst = (1e9, "")
+    edge_worst = (1e9, "")
     px0, py0, px1, py1 = res.pocket[:4]
     for (x, y, r, name) in rounds:
         if mode != "guide":
@@ -519,11 +566,15 @@ def review(res, cfg, holes, dowels):
             if d < worst[0]:
                 worst = (d, "{}↔{}".format(name, e.name))
         d = min(x - plate[0], plate[3] - x, y - plate[1], plate[4] - y) - r
-        if d < worst[0]:
-            worst = (d, "{}↔플레이트 끝".format(name))
+        if d < edge_worst[0]:
+            edge_worst = (d, "{}↔플레이트 끝".format(name))
     if worst[1]:
         add(worst[0] >= min_wall - 1e-6, "최소 벽두께",
-            "{:.1f}mm ({}) / 기준 {:g}mm".format(worst[0], worst[1], min_wall))
+            "{:.1f}mm ({}) / 기준 {:g}mm (실측 포켓~구멍 2~8)".format(worst[0], worst[1], min_wall))
+    if edge_worst[1]:
+        add(edge_worst[0] >= EDGE_WALL - 1e-6, "구멍~판 끝",
+            "{:.1f}mm ({}) / 기준 {:g}mm (실측 M3 볼트 중심~끝 4.0~5.4)".format(
+                edge_worst[0], edge_worst[1], EDGE_WALL))
 
     for r in bolt["reasons"]:
         add(None if r.startswith("[주의]") else True, "고정 볼트", r)
@@ -535,7 +586,7 @@ def review(res, cfg, holes, dowels):
             .format(dowel_for(bolt), len(dowels)))
 
     if mode != "guide":
-        add(None, "포켓 입구", "C0.3~0.5 모따기 권장 (제품 투입 가이드, 버 방지)")
+        add(None, "포켓 입구", "C{:g} 모따기 (실측 0.3~1.0, 대부분 0.5): 도면 지시".format(cfg["chamfer"]))
     add(None, "공차 지시", "제품 맞닿는 치수 +{:.2f}/0 지시 권장 (제품 최대치수 + 공차 {:g})"
         .format(max(0.02, c / 2.0), c))
     add(None, "재질 가공", cfg["machining_note"])

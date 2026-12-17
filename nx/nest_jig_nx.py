@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX 안착 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준) v0.5
+"""NX 안착 지그 반자동 설계 저널 (NX Open Python, NX 1980 기준) v0.6
 
 실행: 도구 탭 > 저널 > 재생 → 이 파일 → 실행
   1) 제품 솔리드 바디 선택 (작업 파트 안)
@@ -614,7 +614,7 @@ def header_lines(res, cfg, how):
     b = res.bbox
     plate = res.by_role("plate")[0]
     return [
-        "=== Nest Jig v0.5: {} ({} 모드) ===".format(cfg["label"], cfg["pocket_mode"]),
+        "=== Nest Jig v0.6: {} ({} 모드) ===".format(cfg["label"], cfg["pocket_mode"]),
         "안착 방향: {}".format(how),
         "제품 크기(지그 좌표): {:.2f} x {:.2f} x {:.2f}".format(b[3] - b[0], b[4] - b[1], b[5] - b[2]),
         "플레이트: {}  재질: {}".format(plate.spec(), cfg["material"]),

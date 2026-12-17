@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Nest Jig 저널이 만든 피처(이름 기준)를 지웁니다. Ctrl+Z 로 되돌릴 수 있습니다."""
 import NXOpen
-PREFIX = ("NEST_PLATE", "GUIDE_", "MOUNT_", "DOWEL_", "POCKET", "CORNER_RELIEF_", "FINGER_NOTCH_")
+PREFIX = ("NEST_PLATE", "GUIDE_", "MOUNT_", "DOWEL_", "POCKET", "CORNER_", "FINGER_NOTCH_")
 s = NXOpen.Session.GetSession()
 w = s.Parts.Work
 feats = [f for f in w.Features if (f.Name or "").startswith(PREFIX)]

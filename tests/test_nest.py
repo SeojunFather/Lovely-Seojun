@@ -34,8 +34,8 @@ def test_unknown_preset_and_mode():
 
 
 def test_guide_mode_has_no_pocket_and_six_guides():
-    res = compute_nest_layout(BBOX, nest_config())
-    assert res.info["mode"] == "guide"  # 세장비 0.13 → 묻지 않음
+    res = compute_nest_layout(BBOX, nest_config({"pocket_mode": "guide"}))
+    assert res.info["mode"] == "guide"
     assert not res.by_role("pocket") and not res.by_role("notch")
     guides = res.by_role("guide")
     assert len(guides) == 6
@@ -49,20 +49,31 @@ def test_guide_mode_has_no_pocket_and_six_guides():
     assert "NG" not in grades(res)
 
 
-def test_rect_mode_dogbone_uses_tool_diameter():
-    res = compute_nest_layout((0, 0, 0, 120, 60, 40),
-                              nest_config({"pocket_mode": "rect", "tool_diameter": 8}))
+def test_auto_is_rect_with_tool_radius_corners():
+    # 실측: 기본은 사각 포켓, 모서리 = 공구 R (릴리프 없음)
+    res = compute_nest_layout((0, 0, 0, 30, 25, 6), nest_config({"preset": "laser"}))
+    assert res.info["mode"] == "rect" and res.info["corner_style"] == "radius"
+    assert not res.by_role("relief")
+    # 짧은 변 25.4 → ø6 (R3), 실측 20~36 포켓 R3
+    assert res.info["tool"] == 6.0
+    cyl = [e for e in res.by_role("pocket") if e.kind == "cylinder"]
+    assert len(cyl) == 4 and all(e.diameter == 6.0 for e in cyl)
+    px0, py0 = res.pocket[:2]
+    e = min(cyl, key=lambda e: e.origin[0] + e.origin[1])
+    assert e.origin[0] == pytest.approx(px0 + 3.0) and e.origin[1] == pytest.approx(py0 + 3.0)
+    assert "NG" not in grades(res)
+
+
+def test_small_angular_pocket_uses_22_relief():
+    # 실측: 8.64 x 6.64 같은 소형 커넥터 포켓만 ø2.2 릴리프 (반지름 1.1 = 모서리 밖 1.1mm)
+    res = compute_nest_layout((0, 0, 0, 8.24, 6.24, 3), nest_config({"preset": "laser"}))
+    assert res.info["corner_style"] == "relief"
     rel = res.by_role("relief")
-    t = res.info["tool"]
-    assert len(rel) == 4 and all(e.diameter == t for e in rel)
-    # 공구 중심은 포켓 안쪽 45° 대각선, 원이 코너를 1.1mm 넘어감 (Master 스케치)
-    px0, py0, px1, py1 = res.pocket[:4]
-    for e in rel:
-        assert px0 < e.origin[0] < px1 and py0 < e.origin[1] < py1
+    assert len(rel) == 4 and all(e.diameter == 2.2 for e in rel)
+    px0, py0 = res.pocket[:2]
     e = min(rel, key=lambda e: e.origin[0] + e.origin[1])
     d = ((e.origin[0] - px0) ** 2 + (e.origin[1] - py0) ** 2) ** 0.5
-    assert d == pytest.approx(t / 2.0 - 1.1)
-    assert "NG" not in grades(res)
+    assert d == pytest.approx(0.0, abs=1e-9)
 
 
 def test_exact_mode_is_flagged_ng():
@@ -70,38 +81,36 @@ def test_exact_mode_is_flagged_ng():
     assert "NG" in grades(res)
 
 
-def test_ld_ratio_check():
-    res = compute_nest_layout((0, 0, 0, 100, 50, 60),
-                              nest_config({"pocket_mode": "rect", "pocket_depth": 20,
-                                           "tool_diameter": 3}))
-    assert any(g == "NG" and item == "포켓 깊이/공구" for g, item, _ in res.dfm)
-
-
-def test_auto_embed_depth_by_slenderness():
-    # 세장비 ≤1.5 가이드, ≤3 1/3, 초과 1/2
-    r = compute_nest_layout((0, 0, 0, 60, 40, 90), nest_config())
-    assert r.info["mode"] == "rect" and r.info["depth"] == pytest.approx(30.0)
-    r = compute_nest_layout((0, 0, 0, 60, 40, 200), nest_config())
-    assert r.info["frac"] == 0.5
-    # 좁은 포켓은 공구 L/D 한계로 깊이 제한
-    r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), nest_config())
-    # 포켓 폭 5.9+0.4=6.3 → x0.8=5.04 → ø5, L/D 3 → 14mm
-    assert r.info["tool"] == 5 and r.info["depth"] == pytest.approx(14.0)
-    assert r.thick == 20.0  # 14 + 바닥 5 = 19 → 두께 단계 20T
-    assert "NG" not in grades(r)
+def test_embed_ratio_per_process():
+    # 실측 묻힘 비율: Laser 0.5, 벤딩 0.75, Tape 1.4 (완전 묻힘은 제품 위 +1 까지)
+    r = compute_nest_layout((0, 0, 0, 40, 30, 4), nest_config({"preset": "laser"}))
+    assert r.info["depth"] == pytest.approx(2.0)
+    r = compute_nest_layout((0, 0, 0, 40, 30, 4), nest_config({"preset": "bending"}))
+    assert r.info["depth"] == pytest.approx(3.0)
+    r = compute_nest_layout((0, 0, 0, 40, 30, 0.5), nest_config({"preset": "tape"}))
+    assert r.info["depth"] == pytest.approx(0.7)
+    r = compute_nest_layout((0, 0, 0, 40, 30, 10), nest_config({"preset": "tape"}))
+    assert r.info["depth"] == pytest.approx(11.0)
+    assert len(r.by_role("notch")) == 2  # 완전 묻힘 → 손가락 홈
+    n = r.by_role("notch")[0]
+    px0, py0, px1, py1 = r.pocket[:4]
+    assert not (px0 < n.origin[0] < px1 and py0 < n.origin[1] < py1)  # 홈 중심은 포켓 밖
+    r = compute_nest_layout((0, 0, 0, 40, 30, 10), nest_config({"preset": "laser"}))
+    assert not r.by_role("notch")
+    assert r.info["floor"] >= 3.0 - 1e-9
 
 
 def test_thickness_steps_and_presets():
     from jig_designer.nest import snap_thickness
     assert snap_thickness(19) == 20 and snap_thickness(6) == 6 and snap_thickness(21) == 22.5
-    g = compute_nest_layout(BBOX, nest_config({"preset": "laser"}))
+    g = compute_nest_layout((0, 0, 0, 120, 60, 4), nest_config({"preset": "laser"}))
     assert g.thick == 6.0 and g.bolt["name"] == "M3"
     h = compute_nest_layout(BBOX, nest_config({"preset": "heat_staking"}))
     assert h.thick == 35.0
 
 
 def test_holes_are_hole_features():
-    r = compute_nest_layout(BBOX, nest_config())
+    r = compute_nest_layout(BBOX, nest_config({"pocket_mode": "guide"}))
     kinds = {e.hole["kind"] for e in r.elements if getattr(e, "hole", None)}
     assert kinds == {"counterbore", "simple", "series"}
     s = [e for e in r.elements if e.name.startswith("GUIDE_SCREW_")]
@@ -120,8 +129,8 @@ def test_bolt_selection_rules():
 
 
 def test_holes_inside_plate_and_walls():
-    for mode in ("guide", "rect"):  # noqa
-        res = compute_nest_layout(BBOX, nest_config({"pocket_mode": mode}))
+    for mode, pre in (("guide", "tape"), ("rect", "tape"), ("rect", "laser"), ("rect", "soldering")):
+        res = compute_nest_layout(BBOX, nest_config({"pocket_mode": mode, "preset": pre}))
         pb = res.by_role("plate")[0].bounds()
         for e in res.elements:
             b = e.bounds()
@@ -132,7 +141,7 @@ def test_holes_inside_plate_and_walls():
 
 
 def test_bom_and_report_and_svg():
-    cfg = nest_config()
+    cfg = nest_config({"pocket_mode": "guide"})
     res = compute_nest_layout(BBOX, cfg)
     rows = nest_bom_rows(res, cfg)
     names = [r[1] for r in rows]
