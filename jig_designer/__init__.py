@@ -5,4 +5,4 @@ from .bom import bom_rows, write_bom_csv
 
 __all__ = ["DEFAULTS", "load_config", "Element", "Layout", "compute_layout",
            "bom_rows", "write_bom_csv"]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

@@ -33,6 +33,7 @@ def test_unknown_preset_and_mode():
 
 def test_guide_mode_has_no_pocket_and_six_guides():
     res = compute_nest_layout(BBOX, nest_config())
+    assert res.info["mode"] == "guide"  # 세장비 0.13 → 묻지 않음
     assert not res.by_role("pocket") and not res.by_role("notch")
     guides = res.by_role("guide")
     assert len(guides) == 6
@@ -47,14 +48,16 @@ def test_guide_mode_has_no_pocket_and_six_guides():
 
 
 def test_rect_mode_dogbone_uses_tool_diameter():
-    res = compute_nest_layout(BBOX, nest_config({"pocket_mode": "rect", "tool_diameter": 8}))
+    res = compute_nest_layout((0, 0, 0, 120, 60, 40),
+                              nest_config({"pocket_mode": "rect", "tool_diameter": 8}))
     rel = res.by_role("relief")
-    assert len(rel) == 4 and all(e.diameter == 8 for e in rel)
+    t = res.info["tool"]
+    assert len(rel) == 4 and all(e.diameter == t for e in rel)
     # 릴리프 원이 포켓 코너를 지나야 함
     px0, py0 = res.pocket[0], res.pocket[1]
     e = min(rel, key=lambda e: e.origin[0] + e.origin[1])
     d = ((e.origin[0] - px0) ** 2 + (e.origin[1] - py0) ** 2) ** 0.5
-    assert d == pytest.approx(4.0)
+    assert d == pytest.approx(t / 2.0)
     assert "NG" not in grades(res)
 
 
@@ -70,6 +73,26 @@ def test_ld_ratio_check():
     assert any(g == "NG" and item == "포켓 깊이/공구" for g, item, _ in res.dfm)
 
 
+def test_auto_embed_depth_by_slenderness():
+    # 세장비 ≤1.5 가이드, ≤3 1/3, 초과 1/2
+    r = compute_nest_layout((0, 0, 0, 60, 40, 90), nest_config())
+    assert r.info["mode"] == "rect" and r.info["depth"] == pytest.approx(30.0)
+    r = compute_nest_layout((0, 0, 0, 60, 40, 200), nest_config())
+    assert r.info["frac"] == 0.5
+    # 좁은 포켓은 공구 L/D 한계로 깊이 제한
+    r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), nest_config())
+    assert r.info["tool"] == 4 and r.info["depth"] == pytest.approx(11.0)
+    assert "NG" not in grades(r)
+
+
+def test_holes_are_hole_features():
+    r = compute_nest_layout(BBOX, nest_config())
+    kinds = {e.hole["kind"] for e in r.elements if getattr(e, "hole", None)}
+    assert kinds == {"counterbore", "simple", "series"}
+    s = [e for e in r.elements if e.name.startswith("GUIDE_SCREW_")]
+    assert len(s) == 6 and s[0].hole["thread"].startswith("M")
+
+
 def test_bolt_selection_rules():
     assert select_bolt(90, 80, 12)["name"] == "M4"
     assert select_bolt(180, 120, 15)["name"] == "M5"
@@ -82,7 +105,7 @@ def test_bolt_selection_rules():
 
 
 def test_holes_inside_plate_and_walls():
-    for mode in ("guide", "rect"):
+    for mode in ("guide", "rect"):  # noqa
         res = compute_nest_layout(BBOX, nest_config({"pocket_mode": mode}))
         pb = res.by_role("plate")[0].bounds()
         for e in res.elements:

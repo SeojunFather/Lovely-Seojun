@@ -92,11 +92,17 @@ def main():
         exact_pocket(work, plate, product, plate_el, cfg, log)
 
     guide_bodies = []
-    for el in res.elements:
+    guides_by_name = {}
+    # 가이드 블록을 먼저 만들어야 가이드 쪽 나사 구멍을 뚫을 수 있음
+    ordered = [e for e in res.elements if e.op == "add"] + [e for e in res.elements if e.op != "add"]
+    for el in ordered:
         if el.role == "plate" or (cfg["pocket_mode"] == "exact" and el.role == "pocket"):
             continue
         try:
             target = plate if el.op == "subtract" else None
+            if getattr(el, "hole", None):
+                make_hole_any(work, el, frame, plate, guides_by_name, log)
+                continue
             if el.kind == "block":
                 feat = make_block(work, el, frame, target)
             else:
@@ -106,6 +112,7 @@ def main():
                 for b in feat.GetBodies():
                     b.SetName(el.name)
                     guide_bodies.append((el, b))
+                    guides_by_name[el.name] = b
         except Exception as ex:
             log.append("[실패] {}: {}".format(el.name, ex))
     style(session, work, [b for _, b in guide_bodies], COLORS["guide"])
@@ -113,6 +120,7 @@ def main():
     # 가이드 ↔ 제품 실제 간격 측정 (바운딩박스 위치에 제품 면이 없는지 확인)
     if guide_bodies:
         measure_guides(work, product, guide_bodies, cfg["clearance"], log)
+    dump_hole_api(work)
 
     session.UpdateManager.DoUpdate(mark)
 
@@ -342,18 +350,180 @@ def measure_guides(work, product, guide_bodies, clearance, log):
         log.append("가이드가 모두 목표 공차로 제품 면에 맞닿습니다.")
 
 
+# ---------------------------------------------------------------- 구멍 기능 (Hole)
+
+HB = None
+
+
+def _hb():
+    global HB
+    if HB is None:
+        HB = NXOpen.Features.HolePackageBuilder
+    return HB
+
+
+def _expr(b, names, value):
+    for n in names:
+        e = getattr(b, n, None)
+        if e is not None and hasattr(e, "RightHandSide"):
+            e.RightHandSide = fmt(value)
+            return n
+    raise AttributeError("식 속성 없음: " + "/".join(names))
+
+
+def _enum(b, prop, enum_cls, names):
+    E = getattr(_hb(), enum_cls)
+    for n in names:
+        if hasattr(E, n):
+            setattr(b, prop, getattr(E, n))
+            return n
+    raise AttributeError("{}.{} 값 없음: {}".format(enum_cls, prop, "/".join(names)))
+
+
+def make_hole_any(work, el, frame, plate, guides, log):
+    """구멍 기능으로 만들고, 실패하면 원통 빼기로 대신 만든 뒤 사유를 기록."""
+    h = el.hole
+    try:
+        if h["kind"] == "series":
+            # 플레이트: 바닥에서 카운터보어 간격 구멍 (관통)
+            hole_feature(work, frame, plate, h["start"], h["direction"], "counterbore",
+                         diameter=h["diameter"], cbore_d=h["cbore_d"], cbore_depth=h["cbore_depth"],
+                         through=True, name=el.name + "_PLATE")
+            # 가이드: 바닥면에서 나사 구멍
+            gb = guides.get(h.get("end_body"))
+            if gb is not None:
+                top = h["start"][2] + h["plate_t"]
+                hole_feature(work, frame, gb, (h["start"][0], h["start"][1], top), h["direction"],
+                             "threaded", thread=h["thread"], thread_depth=h["thread_depth"],
+                             depth=h["thread_depth"] + 1.0, tap_drill=h["tap_drill"],
+                             name=el.name + "_TAP")
+        elif h["kind"] == "simple" and h.get("end_body"):
+            hole_feature(work, frame, plate, h["start"], h["direction"], "simple",
+                         diameter=h["diameter"], through=True, name=el.name + "_PLATE")
+            gb = guides.get(h.get("end_body"))
+            if gb is not None:
+                top = h["start"][2] + h["plate_t"]
+                hole_feature(work, frame, gb, (h["start"][0], h["start"][1], top), h["direction"],
+                             "simple", diameter=h["diameter"], through=False,
+                             depth=h["depth"] - h["plate_t"], name=el.name + "_GUIDE")
+        else:
+            hole_feature(work, frame, plate, h["start"], h["direction"], h["kind"],
+                         diameter=h["diameter"], cbore_d=h.get("cbore_d"),
+                         cbore_depth=h.get("cbore_depth"), through=h["through"],
+                         depth=h.get("depth"), name=el.name)
+    except Exception as ex:
+        log.append("[주의] {}: 구멍 기능 생성 실패 → 원통으로 대신 생성 ({})".format(el.name, ex))
+        make_cylinder(work, el, frame, plate)
+
+
+def hole_feature(work, frame, target, start_local, direction, kind, diameter=None, cbore_d=None,
+                 cbore_depth=None, through=True, depth=None, thread=None, thread_depth=None,
+                 tap_drill=None, name=None):
+    H = _hb()
+    b = work.Features.CreateHolePackageBuilder(NXOpen.Features.HolePackage.Null)
+    try:
+        if kind == "threaded":
+            _enum(b, "Type", "Types", ["ThreadedHole"])
+            size = "{} x {}".format(*thread.split("x")) if "x" in thread else thread
+            ok = False
+            for cand in (size, thread, size.replace(" ", "")):
+                try:
+                    b.ThreadSize = cand
+                    ok = True
+                    break
+                except Exception:
+                    pass
+            if not ok:
+                raise ValueError("ThreadSize 설정 실패: " + thread)
+            _expr(b, ["ThreadDepth"], thread_depth)
+            _expr(b, ["ThreadedHoleDepth", "HoleDepth"], depth)
+        else:
+            _enum(b, "Type", "Types", ["GeneralHole"])
+            if kind == "counterbore":
+                _enum(b, "GeneralHoleForm", "HoleForms", ["Counterbored"])
+                _expr(b, ["GeneralCounterboreDiameter"], cbore_d)
+                _expr(b, ["GeneralCounterboreDepth"], cbore_depth)
+                _expr(b, ["GeneralCounterboreHoleDiameter", "GeneralSimpleHoleDiameter",
+                          "GeneralHoleDiameter"], diameter)
+            else:
+                _enum(b, "GeneralHoleForm", "HoleForms", ["Simple"])
+                _expr(b, ["GeneralSimpleHoleDiameter", "GeneralHoleDiameter"], diameter)
+            if through:
+                _enum(b, "HoleDepthLimitOption", "HoleDepthLimitOptions", ["ThroughBody", "UntilNext"])
+            else:
+                _enum(b, "HoleDepthLimitOption", "HoleDepthLimitOptions", ["Value"])
+                _expr(b, ["GeneralSimpleHoleDepth", "GeneralHoleDepth", "HoleDepth"], depth)
+
+        b.BooleanOperation.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Subtract
+        b.BooleanOperation.SetTargetBodies([target])
+
+        p_abs = NXOpen.Point3d(*frame.to_abs(start_local))
+        pt = work.Points.CreatePoint(p_abs)
+        rule = work.ScRuleFactory.CreateRuleCurveDumbFromPoints([pt])
+        b.HolePosition.AddToSection([rule], pt, NXOpen.NXObject.Null, NXOpen.NXObject.Null,
+                                    p_abs, NXOpen.Section.Mode.Create, False)
+        vec = tuple(c * direction for c in frame.z)
+        d = work.Directions.CreateDirection(p_abs, NXOpen.Vector3d(*vec),
+                                            NXOpen.SmartObject.UpdateOption.WithinModeling)
+        set_dir = False
+        for opt in ("HoleDirectionOption",):
+            if hasattr(b, opt):
+                for v in ("Vector", "AlongVector", "Specified"):
+                    E = getattr(H, "HoleDirectionOptions", None)
+                    if E is not None and hasattr(E, v):
+                        setattr(b, opt, getattr(E, v))
+                        break
+        for prop in ("HoleDirection", "Direction"):
+            if hasattr(b, prop):
+                setattr(b, prop, d)
+                set_dir = True
+                break
+        if not set_dir:
+            raise AttributeError("구멍 방향 속성 없음")
+        feat = b.CommitFeature()
+        if name:
+            try:
+                feat.SetName(name)
+            except Exception:
+                pass
+        return feat
+    finally:
+        b.Destroy()
+
+
+def dump_hole_api(work):
+    """구멍 기능 API 이름을 output/hole_api.txt 에 기록 (버전별 차이 진단용)."""
+    try:
+        b = work.Features.CreateHolePackageBuilder(NXOpen.Features.HolePackage.Null)
+        try:
+            names = [m for m in dir(b) if not m.startswith("_")]
+            H = _hb()
+            enums = []
+            for en in dir(H):
+                obj = getattr(H, en)
+                if isinstance(obj, type) and en[0].isupper():
+                    enums.append("{}: {}".format(en, ", ".join(x for x in dir(obj) if x[0].isupper())))
+        finally:
+            b.Destroy()
+        p = os.path.join(ROOT, "output", "hole_api.txt")
+        with io.open(p, "w", encoding="utf-8") as f:
+            f.write("\n".join(names + [""] + enums))
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- 출력
 
 def header_lines(res, cfg, how):
     b = res.bbox
     plate = res.by_role("plate")[0]
     return [
-        "=== Nest Jig v0.3: {} ({} 모드) ===".format(cfg["label"], cfg["pocket_mode"]),
+        "=== Nest Jig v0.4: {} ({} 모드) ===".format(cfg["label"], cfg["pocket_mode"]),
         "안착 방향: {}".format(how),
         "제품 크기(지그 좌표): {:.2f} x {:.2f} x {:.2f}".format(b[3] - b[0], b[4] - b[1], b[5] - b[2]),
         "플레이트: {}  재질: {}".format(plate.spec(), cfg["material"]),
         "고정 볼트: {} x {}".format(res.bolt["spec"],
-                                   len([e for e in res.elements if e.name.startswith("MOUNT_HOLE_")])),
+                                   len([e for e in res.elements if e.name.startswith("MOUNT_")])),
     ]
 
 

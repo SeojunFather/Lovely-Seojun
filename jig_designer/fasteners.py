@@ -7,6 +7,8 @@ from __future__ import division
 
 # size: (볼트 구멍 지름, 카운터보어 지름, 카운터보어 깊이, 머리 높이)
 BOLT_TABLE = [
+    ("M2", 2, 2.4, 4.4, 2.3, 2.0),
+    ("M2.5", 2.5, 2.9, 5.5, 2.8, 2.5),
     ("M3", 3, 3.4, 6.5, 3.3, 3.0),
     ("M4", 4, 4.5, 8.0, 4.4, 4.0),
     ("M5", 5, 5.5, 9.5, 5.4, 5.0),
@@ -15,7 +17,11 @@ BOLT_TABLE = [
     ("M10", 10, 11.0, 17.5, 10.8, 10.0),
 ]
 
-STD_LENGTHS = [6, 8, 10, 12, 15, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80]
+# 보통 나사 피치 (KS B 0201 / ISO 261)
+PITCH = {"M2": 0.4, "M2.5": 0.45, "M3": 0.5, "M4": 0.7, "M5": 0.8, "M6": 1.0,
+         "M8": 1.25, "M10": 1.5}
+
+STD_LENGTHS = [3, 4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80]
 
 # 플레이트 최대 변 길이 기준 1차 선정 (경하중 기준)
 #   ~100mm: M4, ~200mm: M5, ~400mm: M6, 그 이상: M8
@@ -25,7 +31,16 @@ SIZE_BY_LENGTH = [(100, "M4"), (200, "M5"), (400, "M6"), (1e9, "M8")]
 LOAD_STEP = {"light": 0, "medium": 0, "heavy": 1}
 
 # 베이스(상대물) 재질별 최소 나사 물림 길이 = 계수 × 호칭지름
-ENGAGE_FACTOR = {"steel": 1.5, "aluminum": 2.0}
+ENGAGE_FACTOR = {"steel": 1.5, "aluminum": 2.0, "plastic": 2.5}
+
+
+def material_class(material):
+    m = (material or "").upper()
+    if "POM" in m or "MC" in m or "DUROSTONE" in m or "BAKELITE" in m or "PEEK" in m:
+        return "plastic"
+    if m.startswith("A") and any(ch.isdigit() for ch in m[:6]):
+        return "aluminum"
+    return "steel"
 
 
 def bolt_by_name(name):
@@ -34,6 +49,10 @@ def bolt_by_name(name):
             return {"name": row[0], "d": row[1], "hole": row[2], "cbore_d": row[3],
                     "cbore_depth": row[4], "head_h": row[5]}
     raise ValueError("지원하지 않는 볼트: {}".format(name))
+
+
+def thread_spec(name):
+    return "{}x{:g}".format(name, PITCH[name])
 
 
 def _index(name):
@@ -87,6 +106,55 @@ def select_bolt(plate_lx, plate_ly, plate_t, load="light", base="steel", forced=
         seat, engage, "강" if base == "steel" else "알루미늄",
         ENGAGE_FACTOR.get(base, 1.5), raw, b["name"], "", length))
     b["spec"] = "{}x{}".format(b["name"], length)
+    b["reasons"] = reasons
+    return b
+
+
+def select_guide_screw(guide_len, guide_wid, guide_h, plate_t, guide_material):
+    """가이드 블록 고정 볼트 (플레이트 바닥 → 가이드 탭).
+
+    규칙
+      1) 가이드 짧은 변 >= 2.5d (탭 주변 살두께 0.75d 이상) 이고
+         가이드 높이 - 1 >= 1.5d (최소 나사 물림) 를 만족하는 가장 큰 규격, 최대 M6
+      2) 나사 물림 = 가이드 재질 계수 x d (강 1.5d / 알루미늄 2d / 수지 2.5d),
+         가이드 높이 - 1mm 를 넘으면 그만큼만 (부족하면 주의)
+      3) 길이 = 플레이트 두께 - 카운터보어 깊이 + 물림 → 표준 길이로 내림(탭 바닥 닿지 않게)
+      4) 가이드 길이 >= 4d + 2 이면 다웰 핀 1개 추가 (회전 방지)
+    """
+    reasons = []
+    short = min(guide_len, guide_wid)
+    pick = None
+    for row in BOLT_TABLE:
+        if row[1] <= 6 and short >= 2.5 * row[1] and guide_h - 1.0 >= 1.5 * row[1]:
+            pick = row[0]
+    if pick is None:
+        pick = "M2"
+        reasons.append("[주의] 가이드 짧은 변 {:.1f}mm: M2 도 탭 살두께가 부족합니다".format(short))
+    b = bolt_by_name(pick)
+    reasons.append("가이드 짧은 변 {:.1f}mm ≥ 2.5d, 가이드 높이 {:.1f}mm 에서 최소 물림 1.5d 확보 → {}"
+                   .format(short, guide_h, pick))
+    cls = material_class(guide_material)
+    engage = ENGAGE_FACTOR[cls] * b["d"]
+    if engage > guide_h - 1.0:
+        reasons.append("[주의] 가이드 높이 {:.1f}mm 라 나사 물림을 {:.1f}mm 로 제한 (권장 {:.1f}). "
+                       "수지 가이드는 헬리서트(인서트) 사용 권장"
+                       .format(guide_h, max(guide_h - 1.0, 0), engage))
+        engage = max(guide_h - 1.0, b["d"])
+    raw = plate_t - b["cbore_depth"] + engage
+    length = max([L for L in STD_LENGTHS if L <= raw] or [STD_LENGTHS[0]])
+    b["length"] = length
+    b["spec"] = "{}x{}".format(pick, length)
+    b["thread"] = thread_spec(pick)
+    b["thread_depth"] = round(min(engage + 1.5 * PITCH[pick], guide_h - 0.5), 2)
+    b["tap_drill"] = round(b["d"] - PITCH[pick], 2)
+    b["dowel"] = guide_len >= 4 * b["d"] + 2
+    reasons.append("길이: 플레이트 {:.1f} - 카운터보어 {:.1f} + 물림 {:.1f} ({} {:g}d) = {:.1f} → {}"
+                   .format(plate_t, b["cbore_depth"], engage,
+                           {"steel": "강", "aluminum": "알루미늄", "plastic": "수지"}[cls],
+                           ENGAGE_FACTOR[cls], raw, b["spec"]))
+    if not b["dowel"]:
+        reasons.append("[주의] 가이드가 작아 다웰 핀 자리가 없습니다. 볼트 1개로만 고정되므로 "
+                       "조립 시 가이드 면을 제품 기준으로 맞춘 뒤 조이세요")
     b["reasons"] = reasons
     return b
 
