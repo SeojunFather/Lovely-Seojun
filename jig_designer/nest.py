@@ -15,6 +15,7 @@ import math
 
 from .fasteners import (select_bolt, select_guide_screw, bolt_count, edge_distance,
                         dowel_for, thread_spec, EDGE_WALL)
+from .contact import symmetric_magnets
 from .layout import Element, Layout
 
 # 공정별 기본값: Master 실제 지그 53종 분석(설계 기준표, 2026-12-17)
@@ -112,8 +113,10 @@ NEST_DEFAULTS = {
     "edge_chamfer": None,       # 판 바깥 모서리 모따기 (None 이면 공정 값, 0 이면 없음)
     # 포켓 바닥 자석: 자성 제품(SUS630 등)을 바닥에 붙여 들뜸·기울기 방지
     "magnet": None,             # None 이면 제품 재질로 자동 판단
-    "magnet_d": 5.0,            # 실제 지그 자석 ø5 x 3T
-    "magnet_t": 3.0,
+    "magnet_sizes": [[5, 3], [4, 2], [3, 2], [2, 1]],  # 후보 (지름, 두께): 큰 것부터, 덮는 비율 만족하는 가장 큰 것
+    "magnet_min_cover": 0.6,    # 자석 면적 중 제품 접촉면(지지대) 위에 있어야 하는 비율 (가정)
+    "magnet_t": 3.0,            # 판 두께 계산용 최대 자석 두께
+    "magnet_eject_d": None,     # 자석 빼기 구멍 (None 이면 자석 지름의 1/2)
     "cnc_tol": 0.03,            # CNC 가공 오차 (Master: 보통 0.03) → 포켓 폭 공차 +cnc_tol/0             # 포켓 입구 모따기 (실측 0.3~1.0, 대부분 0.5)
 
     "finger_notch_diameter": 20.0,  # 완전 묻힘일 때만 (실측 ø20~30)
@@ -149,7 +152,7 @@ def nest_config(user=None):
         cfg["embed"] = preset["embed"]
     if cfg.get("edge_chamfer") is None:
         cfg["edge_chamfer"] = preset.get("edge_chamfer", 0.0)
-    if cfg.get("magnet") is None:
+    if cfg.get("magnet") in (None, "auto"):
         pm = (cfg.get("product_material") or "").upper().replace(" ", "")
         cfg["magnet"] = any(k in pm for k in MAGNETIC)
     if cfg.get("mount") is None:
@@ -285,7 +288,7 @@ def contact_pads(sections, max_dz=0.2):
     return _merge_boxes(min(low)[1], 0.0)
 
 
-def compute_nest_layout(bbox, cfg, sections=None):
+def compute_nest_layout(bbox, cfg, sections=None, bottom_segs=None):
     xmin, ymin, zmin, xmax, ymax, zmax = [float(v) for v in bbox]
     lx, ly, lz = xmax - xmin, ymax - ymin, zmax - zmin
     if lx <= 0 or ly <= 0 or lz <= 0:
@@ -344,7 +347,7 @@ def compute_nest_layout(bbox, cfg, sections=None):
             mneed = depth + float(cfg["magnet_t"]) + MAGNET_FLOOR
             if mneed > need:
                 need = mneed
-                need_why = "포켓 {:.2f} + 자석 {:g}T + 자석 밑 살 {:g}".format(depth, cfg["magnet_t"], MAGNET_FLOOR)
+                need_why = "포켓 {:.2f} + 자석(최대) {:g}T + 자석 밑 살 {:g}".format(depth, cfg["magnet_t"], MAGNET_FLOOR)
         if cfg["plate_thickness"] and float(cfg["plate_thickness"]) >= need:
             thick = float(cfg["plate_thickness"])
             info["thick_reason"] = "직접 지정 {:g}T".format(thick)
@@ -523,44 +526,32 @@ def compute_nest_layout(bbox, cfg, sections=None):
     magnets = []
     pads = contact_pads(sections) if sections else []
     info["pads"] = pads
-    if mode == "rect" and cfg["magnet"] and pads:
-        md, mt = float(cfg["magnet_d"]), float(cfg["magnet_t"])
-        # 제품 바닥이 실제로 닿는 패드 중심에 자석. 패드가 자석보다 작으면 큰 패드부터, 가장 먼 2개
-        ok = sorted(pads, key=lambda b: -(b[1] - b[0]) * (b[3] - b[2]))
-        ok = [b for b in ok if min(b[1] - b[0], b[3] - b[2]) >= 0.6 * md] or ok[:1]
-        cs = [((b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0, b) for b in ok]
-        if len(cs) > 2:
-            best = max(((a, b) for ia, a in enumerate(cs) for b in cs[ia + 1:]),
-                       key=lambda ab: math.hypot(ab[0][0] - ab[1][0], ab[0][1] - ab[1][1]))
-            cs = list(best)
-        if info["floor"] >= mt + MAGNET_FLOOR - 1e-6:
-            for i, (x, y, b) in enumerate(cs, 1):
-                magnets.append((x, y))
-                els.append(hole("magnet", "MAGNET_{}".format(i), x, y, zmin, -1, "simple",
-                                diameter=md, depth=mt, through=False,
-                                note="자석 ø{:g}x{:g}T: 제품 바닥 접촉 패드 {:.1f}x{:.1f} 중심".format(
-                                    md, mt, b[1] - b[0], b[3] - b[2])))
-                if min(b[1] - b[0], b[3] - b[2]) < md:
-                    warnings.append("MAGNET_{}: 접촉 패드 {:.1f}x{:.1f} 가 자석 ø{:g} 보다 작아 자석 일부가 패드 밖입니다."
-                                    .format(i, b[1] - b[0], b[3] - b[2], md))
-    elif mode == "rect" and cfg["magnet"]:
-        md, mt = float(cfg["magnet_d"]), float(cfg["magnet_t"])
+    info["magnet_spec"] = None
+    if mode == "rect" and cfg["magnet"]:
+        sizes = [tuple(float(v) for v in sz) for sz in cfg["magnet_sizes"]]
         long_x = lx >= ly
-        L, S = (lx, ly) if long_x else (ly, lx)
-        if S >= md + 0.5 and info["floor"] >= mt + MAGNET_FLOOR - 1e-6:
-            n = 1 if L < 2 * md + 4.0 else (2 if L < 60 else 3)
-            a = (xmin if long_x else ymin) + md / 2.0 + 1.0
-            b = (xmax if long_x else ymax) - md / 2.0 - 1.0
+        axis = (xmin + xmax) / 2.0 if long_x else (ymin + ymax) / 2.0
+        sol = None
+        if bottom_segs:
+            # 실제 바닥 접촉면(지지대)을 가장 많이 덮는, 제품 중심선 대칭 2개
+            sol = symmetric_magnets(bottom_segs, (xmin, xmax, ymin, ymax), axis, sizes,
+                                    float(cfg["magnet_min_cover"]), along_x=long_x)
+        if sol is None:
+            L, S = (lx, ly) if long_x else (ly, lx)
+            d, t = next((sz for sz in sorted(sizes, key=lambda q: -q[0]) if sz[0] <= S - 0.5), min(sizes))
             cs = (ymin + ymax) / 2.0 if long_x else (xmin + xmax) / 2.0
-            for i, t in enumerate(_spread(a, b, n) if n > 1 else [((xmin + xmax) if long_x else (ymin + ymax)) / 2.0], 1):
-                x, y = (t, cs) if long_x else (cs, t)
-                magnets.append((x, y))
-                els.append(hole("magnet", "MAGNET_{}".format(i), x, y, zmin, -1, "simple",
-                                diameter=md, depth=mt, through=False,
-                                note="자석 ø{:g}x{:g}T 매립 (포켓 바닥, 제품 바닥 아래)".format(md, mt)))
-        else:
-            warnings.append("자석 ø{:g}x{:g} 을 넣을 자리가 없습니다 (제품 짧은 변 {:.1f}, 바닥 두께 {:.1f})."
-                            .format(md, mt, S, info["floor"]))
+            pts = [(axis - L / 4.0, cs), (axis + L / 4.0, cs)]
+            if not long_x:
+                pts = [(y, x) for (x, y) in pts]
+            sol = (d, t, pts, None)
+        d, t, pts, cover = sol
+        ej = float(cfg["magnet_eject_d"] or round(d / 2.0, 1))
+        info["magnet_spec"] = (d, t, ej, cover)
+        for i, (x, y) in enumerate(pts, 1):
+            magnets.append((x, y))
+            els.append(hole("magnet", "MAGNET_{}".format(i), x, y, zmin, -1, "counterbore",
+                            diameter=ej, depth=info["floor"], through=True, cbore_d=d, cbore_depth=t,
+                            note="자석 ø{:g}x{:g}T 자리 + 바닥 관통 ø{:g} (뒤에서 핀으로 밀어 빼기)".format(d, t, ej)))
     info["magnets"] = magnets
 
     # --- 플레이트 고정 볼트 구멍 (위에서 카운터보어) ---
@@ -779,10 +770,12 @@ def review(res, cfg, holes, dowels):
             .format(dowel_for(bolt), len(dowels)))
 
     if info.get("magnets"):
-        add(True, "자석", "ø{:g}x{:g}T {}개를 포켓 바닥에 매립: 제품({})이 자성 재질이라 바닥에 붙어 들뜸·기울기 방지. "
-            "구멍 ø{:g} 깊이 {:g}, 자석 윗면 = 포켓 바닥 (본드 고정). 남는 바닥 {:.1f}mm".format(
-                cfg["magnet_d"], cfg["magnet_t"], len(info["magnets"]), cfg.get("product_material"),
-                cfg["magnet_d"], cfg["magnet_t"], info["floor"] - cfg["magnet_t"]))
+        d, t, ej, cov = info["magnet_spec"]
+        add(True, "자석", "ø{:g}x{:g}T {}개, 제품 중심선 대칭: 제품({})이 자성 재질이라 바닥에 붙어 들뜸·기울기 방지. {}"
+            "구멍: 위에서 ø{:g} 깊이 {:g} (자석 윗면 = 포켓 바닥) + 바닥까지 관통 ø{:g} (뒤에서 핀으로 밀어 자석 빼기)".format(
+                d, t, len(info["magnets"]), cfg.get("product_material"),
+                "제품 지지대 접촉면을 자석 면적의 {:.0f}% 덮는 가장 큰 자석. ".format(cov * 100) if cov is not None
+                else "[바닥 접촉면을 못 읽어 중심선 1/4 위치] ", d, t, ej))
     if cfg.get("edge_chamfer"):
         add(True, "바깥 모서리", "판 바깥 모서리 12곳 C{:g} 모따기: 손으로 자주 잡는 지그 (실측 모따기 0.3~1.0, 대부분 0.5)"
             .format(cfg["edge_chamfer"]))
@@ -795,8 +788,8 @@ def review(res, cfg, holes, dowels):
     if res.thick < 10 and "POM" in cfg["material"]:
         add(None, "판 휨", "POM 판 두께 {:.1f}mm: 10mm 미만은 가공 후 휨 가능성 큼".format(res.thick))
     if info.get("magnets"):
-        add(None, "가정", "자석 구멍 = 자석 지름 그대로 + 본드 고정" + (
-            "" if info.get("pads") else ", 자석 위치는 제품 바운딩박스 중심선 기준 (실제 바닥 접촉면 확인 필요)"))
+        add(None, "가정", "자석 자리 = 자석 지름 그대로(본드·압입), 빼기 구멍 = 자석 지름 1/2, 접촉면 덮는 비율 ≥ {:.0f}%"
+            .format(cfg["magnet_min_cover"] * 100))
     for a in ASSUMPTIONS:
         if not holes and ("볼트" in a or "다웰" in a or "카운터보어" in a):
             continue

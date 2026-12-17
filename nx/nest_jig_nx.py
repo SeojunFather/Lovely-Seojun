@@ -84,8 +84,9 @@ def main():
     if res.info["mode"] == "rect":
         # 제품 단면으로 실제 윤곽·바닥 접촉 패드를 읽어 포켓·자석 위치를 다시 계산
         try:
-            sections = product_sections(session, uf, work, product, frame, bbox[2], res.info["depth"], log)
-            res = compute_nest_layout(bbox, cfg, sections)
+            sections, bottom = product_sections(session, uf, work, product, frame, bbox[2],
+                                                res.info["depth"], log)
+            res = compute_nest_layout(bbox, cfg, sections, bottom)
         except Exception as ex:
             log.append("[주의] 제품 단면 읽기 실패 → 바운딩박스 사각 포켓: {}".format(ex))
 
@@ -237,6 +238,7 @@ def product_sections(session, uf, work, body, frame, zmin, depth, log):
     if hs[-1] < depth - 0.05:
         hs.append(round(depth - 0.05, 3))
     out = []
+    bottom = []
     for dz in hs:
         zc = zmin + dz
         org = tuple(c * zc for c in frame.z)
@@ -252,6 +254,13 @@ def product_sections(session, uf, work, body, frame, zmin, depth, log):
         finally:
             b.Destroy()
         boxes = []
+        if dz == hs[0]:
+            # 바닥 접촉면 윤곽 선분 (호는 현으로 이어 붙임)
+            for o in objs:
+                if type(o).__name__ == "Line":
+                    a = frame.to_local((o.StartPoint.X, o.StartPoint.Y, o.StartPoint.Z))
+                    c = frame.to_local((o.EndPoint.X, o.EndPoint.Y, o.EndPoint.Z))
+                    bottom.append(((a[0], a[1]), (c[0], c[1])))
         for o in objs:
             try:
                 bb = ask_bbox(uf, o.Tag)
@@ -267,7 +276,7 @@ def product_sections(session, uf, work, body, frame, zmin, depth, log):
         session.UpdateManager.DoUpdate(session.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible, "section"))
     log.append("제품 단면 {}개 높이 (0.05 ~ {:.2f}mm) 읽음, 바닥 영역 {}곳".format(
         len(out), hs[-1], len(out[0][1]) if out else 0))
-    return out
+    return out, bottom
 
 
 def ask_bbox(uf, tag):

@@ -165,7 +165,7 @@ def test_magnet_and_chamfer_for_magnetic_product():
     assert cfg["magnet"] and cfg["edge_chamfer"] == 0.5
     r = compute_nest_layout((0, 0, 0, 18.8, 5.9, 30.6), cfg)
     mags = [e for e in r.elements if e.name.startswith("MAGNET_")]
-    assert len(mags) == 2 and all(e.hole["depth"] == 3.0 for e in mags)
+    assert len(mags) == 2 and all(e.hole["cbore_d"] == 5.0 and e.hole["through"] for e in mags)
     assert r.info["floor"] >= 3.0 + 2.0 - 1e-9
     assert not nest_config({"preset": "measure", "product_material": "SUS304"})["magnet"]
 
@@ -180,5 +180,11 @@ def test_sections_give_regions_and_magnet_pads():
     assert contact_pads(secs) == [(0, 4, 0, 6), (14, 19, 0, 6)]
     cfg = nest_config({"preset": "measure", "product_material": "SUS630"})
     r = compute_nest_layout((0, 0, 0, 19, 6, 30.6), cfg, secs)
-    xs = sorted(round(m[0], 2) for m in r.info["magnets"])
-    assert xs == [2.0, 16.5]  # 자석은 실제 바닥이 닿는 패드 중심
+    # 바닥 접촉면 선분이 있으면: 중심선 대칭, 접촉면을 많이 덮는 위치
+    segs = [((0, 0), (4, 0)), ((4, 0), (4, 6)), ((4, 6), (0, 6)), ((0, 6), (0, 0)),
+            ((14, 0), (19, 0)), ((19, 0), (19, 6)), ((19, 6), (14, 6)), ((14, 6), (14, 0))]
+    r = compute_nest_layout((0, 0, 0, 19, 6, 30.6), cfg, secs, segs)
+    (x1, y1), (x2, y2) = r.info["magnets"]
+    assert abs((x1 + x2) / 2 - 9.5) < 1e-6 and abs(y1 - y2) < 1e-9
+    d, t, ej, cov = r.info["magnet_spec"]
+    assert cov >= 0.6 and ej == d / 2.0
